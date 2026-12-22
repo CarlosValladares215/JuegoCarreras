@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "blenderwright": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["blenderwright"]
+    }
+  }
+}
