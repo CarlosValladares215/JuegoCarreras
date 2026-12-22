@@ -342,7 +342,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         Text(
-                          '${lvl.laps} vueltas · ${lvl.difficultyLabel}',
+                          '${lvl.laps} vtas · ${lvl.difficultyLabel} · ${lvl.damageScale}x daño',
                           style: TextStyle(
                             fontSize: 10,
                             color: active ? lvl.accentColor : Colors.white54,

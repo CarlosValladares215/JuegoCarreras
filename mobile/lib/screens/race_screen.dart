@@ -47,6 +47,7 @@ class _RaceScreenState extends State<RaceScreen> {
   late int _totalLaps = widget.level.laps;
   int _hpPct = 100;
   int _shieldSec = 0;
+  bool _isInvincible = false;
   int _stars = 0;
   int _bonusPts = 0;
   bool _offTrack = false;
@@ -130,6 +131,7 @@ class _RaceScreenState extends State<RaceScreen> {
     }
     if (msg == 'go') {
       _audio.playGo();
+      _audio.startMusic();
       HapticFeedback.heavyImpact();
       setState(() => _countdownLabel = '¡YA!');
       _goHideTimer?.cancel();
@@ -201,6 +203,11 @@ class _RaceScreenState extends State<RaceScreen> {
           HapticFeedback.lightImpact();
           _flashEvent('★ +50 PTS!', Colors.amberAccent);
           break;
+        case 'shield':
+          _audio.playShield();
+          HapticFeedback.mediumImpact();
+          _flashEvent('🛡 INVENCIBLE 6s', const Color(0xFF00E5FF));
+          break;
         case 'barrier':
           _audio.playCrash();
           HapticFeedback.heavyImpact();
@@ -243,12 +250,16 @@ class _RaceScreenState extends State<RaceScreen> {
             _stars = int.tryParse(parts[11]) ?? _stars;
             _bonusPts = int.tryParse(parts[12]) ?? _bonusPts;
           }
+          if (parts.length >= 14) {
+            _isInvincible = parts[13] == '1';
+          }
         });
       }
       return;
     }
     if (msg.startsWith('wrecked:')) {
       final parts = msg.split(':');
+      _audio.stopMusic();
       _audio.playExplosion();
       HapticFeedback.vibrate();
       setState(() {
@@ -274,6 +285,7 @@ class _RaceScreenState extends State<RaceScreen> {
             parts.length >= 5 ? (int.tryParse(parts[4]) ?? _takedowns) : _takedowns;
         final sc = parts.length >= 7 ? (int.tryParse(parts[6]) ?? _stars) : _stars;
         final bp = parts.length >= 8 ? (int.tryParse(parts[7]) ?? _bonusPts) : _bonusPts;
+        _audio.stopMusic();
         _audio.playFinish();
         HapticFeedback.heavyImpact();
         setState(() {
@@ -315,6 +327,7 @@ class _RaceScreenState extends State<RaceScreen> {
       _finished = false;
       _wrecked = false;
       _hpPct = 100;
+      _isInvincible = false;
       _stars = 0;
       _bonusPts = 0;
       _finishBestLapMs = null;
@@ -405,7 +418,7 @@ class _RaceScreenState extends State<RaceScreen> {
                   const SizedBox(width: 4),
                   _HudIconBtn(
                     icon: _audio.muted ? Icons.volume_off : Icons.volume_up,
-                    onTap: () => setState(() => _audio.muted = !_audio.muted),
+                    onTap: () => setState(() => _audio.setMuted(!_audio.muted)),
                   ),
                 ],
               ),
@@ -490,9 +503,11 @@ class _RaceScreenState extends State<RaceScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          _shieldSec > 0
-                              ? 'ESCUDO ${_shieldSec}s · HP $_hpPct%'
-                              : 'SALUD $_hpPct%',
+                          _isInvincible
+                              ? '🛡 INVENCIBLE ${_shieldSec}s'
+                              : (_shieldSec > 0
+                                  ? 'ESCUDO ${_shieldSec}s · HP $_hpPct%'
+                                  : 'SALUD $_hpPct%'),
                           style: TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.w900,

@@ -53,6 +53,10 @@
     const TOTAL_LAPS = Math.max(1, Math.min(10, parseInt(params.get('laps') || '3', 10) || 3));
     const LEVEL_NUM = Math.max(1, Math.min(5, parseInt(params.get('level') || '2', 10) || 2));
     const BOT_SCALE = Math.max(0.75, Math.min(1.35, parseFloat(params.get('botScale') || '1.0') || 1.0));
+    const GRACE_TABLE = [10.0, 8.0, 6.0, 5.0, 4.0];
+    const DMG_SCALE_TABLE = [0.75, 0.95, 1.20, 1.45, 1.80];
+    const GRACE_PERIOD_SEC = GRACE_TABLE[LEVEL_NUM - 1];
+    const DMG_SCALE = DMG_SCALE_TABLE[LEVEL_NUM - 1];
 
     const DRIVERS = [
       { id: 'drv-01', name: 'Mateo',  num: 16, color: 0xe10600, accent: 0xffffff, spd: 94, acc: 92, arm: 78, hnd: 88, ai: 'chaser' },
@@ -561,6 +565,27 @@
       repairPads.push({ pos: pos.clone(), mesh: pad, radius: 3.4, cd: 0 });
     }
 
+    // Potenciadores de INVENCIBILIDAD (6 segundos) en zonas estratégicas.
+    const shieldOrbs = [];
+    const shieldOrbMat = new THREE.MeshStandardMaterial({
+      color: 0x00e5ff, emissive: 0x00b8d4, emissiveIntensity: 1.0,
+      metalness: 0.7, roughness: 0.15, transparent: true, opacity: 0.9,
+    });
+    const shieldRingMat = new THREE.MeshBasicMaterial({
+      color: 0x84ffff, side: THREE.DoubleSide, transparent: true, opacity: 0.75,
+    });
+    for (const [seg, lane] of [[34, 4.2], [112, -3.5], [184, 3.8]]) {
+      const { pos } = placeOnTrack(seg, lane);
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 0), shieldOrbMat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.65, 20), shieldRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      g.add(core, ring);
+      g.position.set(pos.x, 1.65, pos.z);
+      scene.add(g);
+      shieldOrbs.push({ pos: pos.clone(), mesh: g, radius: 3.0, cd: 0, phase: Math.random() * 6 });
+    }
+
     // === AUTOS 3D DE BLENDER (12 CLONES) ===
     const racers = [];
     const particles = [];
@@ -569,9 +594,10 @@
     let starsCollected = 0;
     let bonusPts = 0;
     let phase = 'loading';
-    const GRACE_PERIOD_SEC = 8.0; // Escudo inicial antes de que los bots ataquen y dañen.
     let graceAnnounced = false;
-    let playerHitCd = 0; // Inmunidad breve tras recibir un impacto (evita daño en cadena).
+    let playerHitCd = 0; // Enfriamiento breve (permite sentir choques múltiples).
+    let invincibleTimer = 0; // Invencibilidad por potenciador (6 s).
+    let shieldBubble = null;
     let countdownTimer = 0;
     let lastLight = 0;
     let raceElapsedSec = 0;
@@ -692,13 +718,17 @@
 
     function applyDamage(racer, amount, heavyHit = false) {
       if (racer.wrecked || amount <= 0) return false;
-      // Escudo de arranque + enfriamiento entre golpes para el jugador.
+      // Escudo de arranque, invencibilidad activa y enfriamiento entre golpes.
       if (racer.isPlayer) {
-        if (raceElapsedSec < GRACE_PERIOD_SEC || playerHitCd > 0) return false;
-        playerHitCd = 0.9;
+        if (raceElapsedSec < GRACE_PERIOD_SEC || invincibleTimer > 0 || playerHitCd > 0) return false;
+        playerHitCd = 0.42;
+      } else {
+        if (raceElapsedSec < GRACE_PERIOD_SEC || racer.botHitCd > 0) return false;
+        racer.botHitCd = 1.4;
       }
       const armorFactor = 1.0 - ((racer.driver.arm - 65) / 160);
-      const realDmg = Math.max(1, amount * Math.max(0.55, Math.min(1.15, armorFactor)));
+      const lvlMul = racer.isPlayer ? DMG_SCALE : 1.0;
+      const realDmg = Math.max(1, amount * lvlMul * Math.max(0.55, Math.min(1.15, armorFactor)));
       racer.hp = Math.max(0, racer.hp - realDmg);
       if (racer.hp <= 0 || (heavyHit && racer.hp <= 14)) {
         charCar(racer);
@@ -768,7 +798,8 @@
 
     function resetRace() {
       countdownTimer = 0; lastLight = 0; raceElapsedSec = 0;
-      graceAnnounced = false; playerHitCd = 0;
+      graceAnnounced = false; playerHitCd = 0; invincibleTimer = 0;
+      if (shieldBubble) shieldBubble.visible = false;
       boostCharge = 1.0; wasBoosting = false; shake = 0;
       oilSlipTimer = 0; takedowns = 0; padBoostTimer = 0;
       startLightMeshes.forEach((m) => { m.emissive.setHex(0x000000); m.emissiveIntensity = 0; });
@@ -783,6 +814,7 @@
       }
       for (const b of boostPads) b.cd = 0;
       for (const rp of repairPads) rp.cd = 0;
+      for (const so of shieldOrbs) { so.cd = 0; so.mesh.visible = true; }
       for (const ex of explosions) {
         scene.remove(ex.ball); scene.remove(ex.core); scene.remove(ex.wave);
       }
@@ -812,6 +844,7 @@
         r.spinTimer = 0; r.nearMissCd = 0; r.bank = 0;
         r.wrecked = false;
         r.hp = r.maxHp;
+        r.botHitCd = 0;
         r.aiWanderTimer = 0;
         r.aiTargetLane = lane;
         r.aiSpeedMod = 1.0;
@@ -867,6 +900,18 @@
           );
           ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2;
           carGroup.add(ring);
+          if (d.id === PLAYER_ID) {
+            shieldBubble = new THREE.Mesh(
+              new THREE.SphereGeometry(3.2, 18, 14),
+              new THREE.MeshBasicMaterial({
+                color: 0x00e5ff, transparent: true, opacity: 0.28,
+                wireframe: false, depthWrite: false,
+              })
+            );
+            shieldBubble.position.y = 0.85;
+            shieldBubble.visible = false;
+            carGroup.add(shieldBubble);
+          }
         }
         const maxHp = Math.round(85 + d.arm * 0.6);
         scene.add(carGroup);
@@ -874,7 +919,7 @@
           driver: d, isPlayer: d.id === PLAYER_ID, mesh: carGroup, flame, tailMat, bodyMats,
           pos: new THREE.Vector3(), angle: 0, speed: 0, trackIdx: 0, laneOffset: 0,
           aiBase: (29 + d.spd * 0.145) * BOT_SCALE,
-          maxHp, hp: maxHp, wrecked: false,
+          maxHp, hp: maxHp, wrecked: false, botHitCd: 0,
           aiWanderTimer: 0, aiTargetLane: 0, aiSpeedMod: 1.0,
           sector: 0, lap: 1, lapStartSec: 0, bestLapMs: null,
           progress: 0, finished: false, finishTotalMs: null,
@@ -989,12 +1034,13 @@
               const sign = a.isPlayer ? 1 : -1;
               if (pl.wrecked) continue;
 
-              const heavy = pl.boosting || relSpeed > 28;
+              const heavy = pl.boosting || invincibleTimer > 0 || relSpeed > 28;
               spawnSparks(mid, heavy ? 0x00e5ff : 0xffca28, heavy ? 14 : 8, 7);
               shake = Math.max(shake, heavy ? 0.95 : 0.55);
 
-              if (pl.boosting && !bot.wrecked) {
-                const exploded = applyDamage(bot, 68, true);
+              if ((pl.boosting || invincibleTimer > 0) && !bot.wrecked) {
+                const dmg = invincibleTimer > 0 ? 999 : 68;
+                const exploded = applyDamage(bot, dmg, true);
                 applyDamage(pl, 5, false);
                 if (!exploded) {
                   takedowns++;
@@ -1006,23 +1052,24 @@
                   postEvent('evt:takedown');
                 }
               } else {
-                const dmgToPlayer = bot.wrecked ? 18 : Math.min(26, 8 + relSpeed * 0.45);
-                const dmgToBot = Math.min(34, 12 + relSpeed * 0.55);
-                applyDamage(pl, dmgToPlayer, relSpeed > 34);
-                const botBoom = applyDamage(bot, dmgToBot, relSpeed > 32);
+                const dmgToPlayer = bot.wrecked ? 22 : Math.min(34, 12 + relSpeed * 0.58);
+                const dmgToBot = Math.min(36, 12 + relSpeed * 0.55);
+                applyDamage(pl, dmgToPlayer, relSpeed > 32);
+                const botBoom = applyDamage(bot, dmgToBot, relSpeed > 30);
                 pl.speed *= 0.84;
                 bot.speed *= 0.86;
                 if (!botBoom && !pl.wrecked && crashEventCd <= 0) {
-                  crashEventCd = 0.45;
+                  crashEventCd = 0.42;
                   postEvent('evt:crash');
                 }
               }
             } else if (!a.wrecked && !b.wrecked) {
-              a.speed *= 0.92; b.speed *= 0.92;
-              if (relSpeed > 20) {
-                applyDamage(a, 14, false);
-                applyDamage(b, 14, false);
-                spawnSparks(mid, 0xffd54f, 5, 4);
+              // Bots se rozan/empujan suavemente sin suicidarse masivamente al inicio.
+              a.speed *= 0.95; b.speed *= 0.95;
+              if (raceElapsedSec >= GRACE_PERIOD_SEC && relSpeed > 28) {
+                applyDamage(a, 5, false);
+                applyDamage(b, 5, false);
+                spawnSparks(mid, 0xffd54f, 3, 3);
               }
             }
           }
@@ -1070,11 +1117,33 @@
             if (!killed) postEvent('evt:barrier');
           } else if (o.type === 'oil' && o.hitCd <= 0) {
             o.hitCd = 1.4;
-            oilSlipTimer = 0.95;
-            player.speed *= 0.78;
-            shake = Math.max(shake, 0.45);
-            postEvent('evt:oil');
+            if (invincibleTimer <= 0) {
+              oilSlipTimer = 0.85 + LEVEL_NUM * 0.12;
+              player.speed *= 0.78;
+              shake = Math.max(shake, 0.45);
+              postEvent('evt:oil');
+            }
           }
+        }
+      }
+
+      for (const so of shieldOrbs) {
+        if (so.cd > 0) {
+          so.cd = Math.max(0, so.cd - dt);
+          so.mesh.visible = so.cd <= 0;
+          continue;
+        }
+        so.phase += dt * 3.2;
+        so.mesh.rotation.y += dt * 2.4;
+        so.mesh.position.y = 1.65 + Math.sin(so.phase) * 0.32;
+        const d = Math.hypot(player.pos.x - so.pos.x, player.pos.z - so.pos.z);
+        if (d < CAR_RADIUS + so.radius) {
+          so.cd = 18.0;
+          so.mesh.visible = false;
+          invincibleTimer = 6.0;
+          boostCharge = Math.min(1, boostCharge + 0.25);
+          spawnSparks(so.pos, 0x00e5ff, 14, 6);
+          postEvent('evt:shield');
         }
       }
 
@@ -1116,6 +1185,14 @@
       padBoostTimer = Math.max(0, padBoostTimer - dt);
       oilSlipTimer = Math.max(0, oilSlipTimer - dt);
       playerHitCd = Math.max(0, playerHitCd - dt);
+      invincibleTimer = Math.max(0, invincibleTimer - dt);
+      if (shieldBubble) {
+        shieldBubble.visible = invincibleTimer > 0;
+        if (shieldBubble.visible) {
+          shieldBubble.material.opacity = 0.22 + Math.sin(performance.now() * 0.015) * 0.1;
+        }
+      }
+      for (const r of racers) r.botHitCd = Math.max(0, (r.botHitCd || 0) - dt);
       shake = Math.max(0, shake - dt * 2.4);
 
       if (waterMesh) {
@@ -1390,10 +1467,11 @@
           const kmh = Math.round(player.speed * 5.9);
           const lapMs = Math.round((raceElapsedSec - player.lapStartSec) * 2150);
           const hpPct = Math.round((player.hp / player.maxHp) * 100);
-          const shieldSec = phase === 'racing'
-              ? Math.max(0, Math.ceil(GRACE_PERIOD_SEC - raceElapsedSec))
-              : 0;
-          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}:${player.lap}:${TOTAL_LAPS}:${hpPct}:${shieldSec}:${starsCollected}:${bonusPts}`);
+          const shieldSec = invincibleTimer > 0
+              ? Math.ceil(invincibleTimer)
+              : (phase === 'racing' ? Math.max(0, Math.ceil(GRACE_PERIOD_SEC - raceElapsedSec)) : 0);
+          const isInv = invincibleTimer > 0 ? 1 : 0;
+          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}:${player.lap}:${TOTAL_LAPS}:${hpPct}:${shieldSec}:${starsCollected}:${bonusPts}:${isInv}`);
         }
         drawMinimap();
       }

@@ -81,6 +81,10 @@ void main() {
       raceLevels.last.botSpeedScale,
       greaterThan(raceLevels.first.botSpeedScale),
     );
+    expect(
+      raceLevels.last.damageScale,
+      greaterThan(raceLevels.first.damageScale),
+    );
   });
 
   test('drivers have varied stats and all 4 AI behaviors exist', () {
