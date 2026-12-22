@@ -63,7 +63,7 @@ void main() {
     expect(find.text('Piloto'), findsOneWidget);
     expect(find.text('Circuito'), findsOneWidget);
     expect(find.byKey(const Key('car-viewer-slot')), findsOneWidget);
-    expect(find.text('CORRER 3D · HORIZONTAL'), findsOneWidget);
+    expect(find.text('CORRER 3D · ASPHALT'), findsOneWidget);
     expect(find.text('Iniciar / Registrar vuelta'), findsOneWidget);
 
     await tester.drag(find.byType(ListView), const Offset(0, -350));

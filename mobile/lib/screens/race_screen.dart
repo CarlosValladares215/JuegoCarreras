@@ -10,8 +10,9 @@ import '../game/local_asset_server.dart';
 import '../logic/race_controller.dart';
 import 'leaderboard_screen.dart';
 
-/// Carrera 3D real en modo horizontal (landscape) usando el modelo `car.glb`
-/// creado en Blender (clonado 12 veces con libreas distintas) y Three.js offline.
+/// Carrera 3D VERTICAL estilo Asphalt Java usando `car.glb` real de Blender
+/// (12 clones repintados por equipo), choques, takedowns, conos, aceite,
+/// barreras de neumáticos y pads de Nitro — 100% offline.
 class RaceScreen extends StatefulWidget {
   const RaceScreen({
     super.key,
@@ -35,17 +36,20 @@ class _RaceScreenState extends State<RaceScreen> {
   WebViewController? _webController;
   String? _bootError;
 
-  // Telemetría en vivo enviada desde el motor Three.js.
   int _kmh = 0;
   int _pos = 6;
   int _lapMs = 0;
   int _drsPct = 100;
+  int _takedowns = 0;
   bool _offTrack = false;
   bool _autoGas = true;
   bool _ready = false;
 
   String _countdownLabel = '';
+  String _eventText = '';
+  Color _eventColor = Colors.amberAccent;
   Timer? _goHideTimer;
+  Timer? _eventHideTimer;
 
   bool _left = false;
   bool _right = false;
@@ -61,24 +65,11 @@ class _RaceScreenState extends State<RaceScreen> {
   @override
   void initState() {
     super.initState();
-    _enterLandscape();
-    _boot3D();
-  }
-
-  Future<void> _enterLandscape() async {
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  }
-
-  Future<void> _restorePortrait() async {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    await SystemChrome.setPreferredOrientations([
+    SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
     ]);
+    _boot3D();
   }
 
   Future<void> _boot3D() async {
@@ -102,6 +93,17 @@ class _RaceScreenState extends State<RaceScreen> {
     }
   }
 
+  void _flashEvent(String text, Color color) {
+    _eventHideTimer?.cancel();
+    setState(() {
+      _eventText = text;
+      _eventColor = color;
+    });
+    _eventHideTimer = Timer(const Duration(milliseconds: 950), () {
+      if (mounted) setState(() => _eventText = '');
+    });
+  }
+
   void _onBridgeMessage(String msg) {
     if (!mounted) return;
     if (msg == 'ready') {
@@ -109,10 +111,9 @@ class _RaceScreenState extends State<RaceScreen> {
       return;
     }
     if (msg.startsWith('cd:')) {
-      final step = msg.substring(3);
       _audio.playCountdown();
       HapticFeedback.mediumImpact();
-      setState(() => _countdownLabel = step);
+      setState(() => _countdownLabel = msg.substring(3));
       return;
     }
     if (msg == 'go') {
@@ -120,7 +121,7 @@ class _RaceScreenState extends State<RaceScreen> {
       HapticFeedback.heavyImpact();
       setState(() => _countdownLabel = '¡YA!');
       _goHideTimer?.cancel();
-      _goHideTimer = Timer(const Duration(milliseconds: 900), () {
+      _goHideTimer = Timer(const Duration(milliseconds: 850), () {
         if (mounted) setState(() => _countdownLabel = '');
       });
       return;
@@ -134,15 +135,52 @@ class _RaceScreenState extends State<RaceScreen> {
       HapticFeedback.selectionClick();
       return;
     }
+    if (msg.startsWith('evt:')) {
+      switch (msg.substring(4)) {
+        case 'crash':
+          _audio.playCrash();
+          HapticFeedback.heavyImpact();
+          _flashEvent('¡CHOQUE!', Colors.orangeAccent);
+          break;
+        case 'takedown':
+          _audio.playCrash();
+          HapticFeedback.vibrate();
+          _flashEvent('¡TAKEDOWN! +NITRO', const Color(0xFF00E5FF));
+          break;
+        case 'barrier':
+          _audio.playCrash();
+          HapticFeedback.heavyImpact();
+          _flashEvent('¡BARRERA!', Colors.redAccent);
+          break;
+        case 'cone':
+          HapticFeedback.lightImpact();
+          _flashEvent('¡CONO!', Colors.deepOrangeAccent);
+          break;
+        case 'oil':
+          HapticFeedback.mediumImpact();
+          _flashEvent('¡ACEITE!', Colors.purpleAccent);
+          break;
+        case 'pad':
+          _audio.playBoost();
+          HapticFeedback.mediumImpact();
+          _flashEvent('¡NITRO BOOST!', const Color(0xFF00E5FF));
+          break;
+        case 'near':
+          _flashEvent('¡CASI! +NITRO', Colors.amberAccent);
+          break;
+      }
+      return;
+    }
     if (msg.startsWith('hud:')) {
       final parts = msg.split(':');
-      if (parts.length >= 6) {
+      if (parts.length >= 7) {
         setState(() {
           _kmh = int.tryParse(parts[1]) ?? _kmh;
           _pos = int.tryParse(parts[2]) ?? _pos;
           _lapMs = int.tryParse(parts[3]) ?? _lapMs;
           _drsPct = int.tryParse(parts[4]) ?? _drsPct;
           _offTrack = parts[5] == '1';
+          _takedowns = int.tryParse(parts[6]) ?? _takedowns;
         });
       }
       return;
@@ -153,6 +191,7 @@ class _RaceScreenState extends State<RaceScreen> {
         final ms = int.tryParse(parts[1]) ?? 65000;
         final pos = int.tryParse(parts[2]) ?? _pos;
         final pts = int.tryParse(parts[3]) ?? 0;
+        final td = parts.length >= 5 ? (int.tryParse(parts[4]) ?? _takedowns) : _takedowns;
         _audio.playFinish();
         HapticFeedback.heavyImpact();
         setState(() {
@@ -160,6 +199,7 @@ class _RaceScreenState extends State<RaceScreen> {
           _finishLapMs = ms;
           _finishPos = pos;
           _finishPts = pts;
+          _takedowns = td;
         });
         _persistLap(ms);
       }
@@ -195,22 +235,19 @@ class _RaceScreenState extends State<RaceScreen> {
       _saveError = null;
       _lapMs = 0;
       _kmh = 0;
+      _takedowns = 0;
       _countdownLabel = '';
+      _eventText = '';
     });
     _webController?.runJavaScript('window.raceControls?.restart();');
-  }
-
-  Future<void> _exitToGarage() async {
-    await _restorePortrait();
-    if (mounted) Navigator.of(context).pop(true);
   }
 
   @override
   void dispose() {
     _goHideTimer?.cancel();
+    _eventHideTimer?.cancel();
     _audio.dispose();
     _server.close();
-    _restorePortrait();
     super.dispose();
   }
 
@@ -227,293 +264,344 @@ class _RaceScreenState extends State<RaceScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E1118),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_bootError != null)
-            Center(
-              child: Text(
-                'No se pudo iniciar la vista 3D: $_bootError',
-                style: const TextStyle(color: Colors.white),
-              ),
-            )
-          else if (_webController != null)
-            WebViewWidget(controller: _webController!)
-          else
-            const Center(child: CircularProgressIndicator()),
-
-          // Barra superior compacta en horizontal (deja libre el minimapa a la derecha).
-          Positioned(
-            left: 14,
-            top: 10,
-            right: 146,
-            child: Row(
-              children: [
-                _HudIconBtn(icon: Icons.arrow_back, onTap: _exitToGarage),
-                const SizedBox(width: 8),
-                _Badge(
-                  title: 'POS',
-                  value: 'P$_pos/12',
-                  accent: driver.primaryColor,
-                ),
-                const SizedBox(width: 8),
-                _Badge(
-                  title: trackById(widget.trackId).name.split(' ').last,
-                  value: _formatMs(_lapMs),
-                  accent: Colors.amberAccent,
-                ),
-                const Spacer(),
-                _HudIconBtn(icon: Icons.videocam, onTap: _toggleCamera),
-                const SizedBox(width: 6),
-                _HudIconBtn(
-                  icon: _audio.muted ? Icons.volume_off : Icons.volume_up,
-                  onTap: () => setState(() => _audio.muted = !_audio.muted),
-                ),
-              ],
-            ),
-          ),
-
-          // Texto gigante 3 · 2 · 1 · ¡YA! sincronizado con las 5 luces 3D del arco.
-          if (_countdownLabel.isNotEmpty)
-            IgnorePointer(
-              child: Center(
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_bootError != null)
+              Center(
                 child: Text(
-                  _countdownLabel,
-                  style: TextStyle(
-                    fontSize: 92,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 4,
-                    color: _countdownLabel == '¡YA!'
-                        ? const Color(0xFF00E676)
-                        : Colors.white,
-                    shadows: const [
-                      Shadow(blurRadius: 24, color: Colors.black),
-                    ],
-                  ),
+                  'No se pudo iniciar la vista 3D: $_bootError',
+                  style: const TextStyle(color: Colors.white),
                 ),
-              ),
-            ),
+              )
+            else if (_webController != null)
+              WebViewWidget(controller: _webController!)
+            else
+              const Center(child: CircularProgressIndicator()),
 
-          // Controles horizontales cómodos con los dos pulgares.
-          if (_ready && !_finished)
+            // Barra superior vertical compacta.
             Positioned(
-              left: 18,
-              right: 18,
-              bottom: 12,
+              left: 10,
+              right: 10,
+              top: 8,
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      _HoldBtn(
-                        icon: Icons.chevron_left,
-                        label: 'IZQ',
-                        size: 72,
-                        active: _left,
-                        color: Colors.white30,
-                        onChanged: (v) {
-                          setState(() => _left = v);
-                          _sendInput('left', v);
-                        },
-                      ),
-                      const SizedBox(width: 12),
-                      _HoldBtn(
-                        icon: Icons.chevron_right,
-                        label: 'DER',
-                        size: 72,
-                        active: _right,
-                        color: Colors.white30,
-                        onChanged: (v) {
-                          setState(() => _right = v);
-                          _sendInput('right', v);
-                        },
-                      ),
-                    ],
+                  _HudIconBtn(
+                    icon: Icons.arrow_back,
+                    onTap: () => Navigator.of(context).pop(true),
                   ),
-                  // Tablero central flotante.
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$_kmh',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Text(
-                          'km/h',
-                          style: TextStyle(fontSize: 10, color: Colors.white60),
-                        ),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 96,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _offTrack ? 'FUERA PISTA' : 'DRS $_drsPct%',
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  color: _offTrack
-                                      ? Colors.orangeAccent
-                                      : const Color(0xFF00E676),
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: LinearProgressIndicator(
-                                  value: (_drsPct / 100).clamp(0.0, 1.0),
-                                  minHeight: 7,
-                                  backgroundColor: Colors.white12,
-                                  valueColor: AlwaysStoppedAnimation(
-                                    _boost
-                                        ? const Color(0xFFFFAB00)
-                                        : const Color(0xFF00E676),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        InkWell(
-                          onTap: () {
-                            final next = !_autoGas;
-                            setState(() => _autoGas = next);
-                            _sendInput('autoGas', next);
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _autoGas
-                                  ? const Color(0xFF00E676)
-                                      .withValues(alpha: 0.25)
-                                  : Colors.white10,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: _autoGas
-                                    ? const Color(0xFF00E676)
-                                    : Colors.white24,
-                              ),
-                            ),
-                            child: Text(
-                              _autoGas ? 'AUTO' : 'MAN',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                  const SizedBox(width: 6),
+                  _Badge(
+                    title: 'POS',
+                    value: 'P$_pos/12',
+                    accent: driver.primaryColor,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _Badge(
+                      title: 'TIEMPO',
+                      value: _formatMs(_lapMs),
+                      accent: Colors.amberAccent,
                     ),
                   ),
-                  Row(
-                    children: [
-                      _HoldBtn(
-                        icon: Icons.pan_tool_outlined,
-                        label: 'FRENO',
-                        size: 62,
-                        active: _brake,
-                        color: const Color(0xFFD32F2F),
-                        onChanged: (v) {
-                          setState(() => _brake = v);
-                          _sendInput('brake', v);
-                        },
-                      ),
-                      const SizedBox(width: 10),
-                      _HoldBtn(
-                        icon: Icons.bolt,
-                        label: 'DRS',
-                        size: 74,
-                        active: _boost,
-                        color: const Color(0xFF00C853),
-                        onChanged: (v) {
-                          setState(() => _boost = v);
-                          _sendInput('boost', v);
-                        },
-                      ),
-                    ],
+                  const SizedBox(width: 6),
+                  _Badge(
+                    title: 'KO',
+                    value: '$_takedowns',
+                    accent: const Color(0xFF00E5FF),
+                  ),
+                  const SizedBox(width: 6),
+                  _HudIconBtn(icon: Icons.videocam, onTap: _toggleCamera),
+                  const SizedBox(width: 4),
+                  _HudIconBtn(
+                    icon: _audio.muted ? Icons.volume_off : Icons.volume_up,
+                    onTap: () => setState(() => _audio.muted = !_audio.muted),
                   ),
                 ],
               ),
             ),
 
-          // Tarjeta final de meta.
-          if (_finished && _finishLapMs != null)
-            Container(
-              color: Colors.black.withValues(alpha: 0.72),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(20),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 28,
-                    vertical: 20,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.emoji_events,
-                        size: 46,
-                        color: Colors.amberAccent,
+            // Banner arcade de impacto / boost / takedown estilo Asphalt.
+            if (_eventText.isNotEmpty)
+              Positioned(
+                top: 112,
+                left: 20,
+                right: 20,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '¡BANDERA A CUADROS!  P$_finishPos/12  ·  $_finishPts pts',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w900,
-                            ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: _eventColor, width: 2),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${_formatMs(_finishLapMs!)} ($_finishLapMs ms) · '
-                        '${_saveError ?? "guardada offline (pending)"}',
+                      child: Text(
+                        _eventText,
                         style: TextStyle(
-                          color: _saveError != null
-                              ? Colors.redAccent
-                              : const Color(0xFF00E676),
-                          fontWeight: FontWeight.w600,
+                          color: _eventColor,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.5,
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FilledButton.icon(
+                    ),
+                  ),
+                ),
+              ),
+
+            // Semáforo 3 · 2 · 1 · ¡YA!
+            if (_countdownLabel.isNotEmpty)
+              IgnorePointer(
+                child: Center(
+                  child: Text(
+                    _countdownLabel,
+                    style: TextStyle(
+                      fontSize: 88,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 4,
+                      color: _countdownLabel == '¡YA!'
+                          ? const Color(0xFF00E676)
+                          : Colors.white,
+                      shadows: const [
+                        Shadow(blurRadius: 24, color: Colors.black),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+            // Controles VERTICALES estilo Asphalt Java.
+            if (_ready && !_finished)
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 14,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Fila superior: FRENO (izq) · velocímetro/nitro · NITRO (der).
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _HoldBtn(
+                          icon: Icons.pan_tool_outlined,
+                          label: 'FRENO',
+                          size: 62,
+                          active: _brake,
+                          color: const Color(0xFFD32F2F),
+                          onChanged: (v) {
+                            setState(() => _brake = v);
+                            _sendInput('brake', v);
+                          },
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.white12),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    '$_kmh',
+                                    style: const TextStyle(
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Text(
+                                    'km/h',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.white60,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              SizedBox(
+                                width: 108,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: LinearProgressIndicator(
+                                    value: (_drsPct / 100).clamp(0.0, 1.0),
+                                    minHeight: 7,
+                                    backgroundColor: Colors.white12,
+                                    valueColor: AlwaysStoppedAnimation(
+                                      _boost
+                                          ? const Color(0xFFFFAB00)
+                                          : const Color(0xFF00E5FF),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _offTrack
+                                        ? 'FUERA PISTA'
+                                        : 'NITRO $_drsPct%',
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      color: _offTrack
+                                          ? Colors.orangeAccent
+                                          : const Color(0xFF00E5FF),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  GestureDetector(
+                                    onTap: () {
+                                      final next = !_autoGas;
+                                      setState(() => _autoGas = next);
+                                      _sendInput('autoGas', next);
+                                    },
+                                    child: Text(
+                                      _autoGas ? '[AUTO]' : '[MAN]',
+                                      style: const TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF00E676),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        _HoldBtn(
+                          icon: Icons.bolt,
+                          label: 'NITRO',
+                          size: 68,
+                          active: _boost,
+                          color: const Color(0xFF00B8D4),
+                          onChanged: (v) {
+                            setState(() => _boost = v);
+                            _sendInput('boost', v);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    // Fila inferior: botones grandes de dirección en ambas esquinas.
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _HoldBtn(
+                          icon: Icons.chevron_left,
+                          label: 'IZQ',
+                          size: 86,
+                          active: _left,
+                          color: Colors.white30,
+                          onChanged: (v) {
+                            setState(() => _left = v);
+                            _sendInput('left', v);
+                          },
+                        ),
+                        _HoldBtn(
+                          icon: Icons.chevron_right,
+                          label: 'DER',
+                          size: 86,
+                          active: _right,
+                          color: Colors.white30,
+                          onChanged: (v) {
+                            setState(() => _right = v);
+                            _sendInput('right', v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+            // Tarjeta final de bandera a cuadros.
+            if (_finished && _finishLapMs != null)
+              Container(
+                color: Colors.black.withValues(alpha: 0.75),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.all(22),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.emoji_events,
+                          size: 52,
+                          color: Colors.amberAccent,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '¡BANDERA A CUADROS!',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w900),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'P$_finishPos/12  ·  $_finishPts pts  ·  KO: $_takedowns',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                color: driver.primaryColor,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${_formatMs(_finishLapMs!)} ($_finishLapMs ms)',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _saveError ?? 'Vuelta guardada offline (pending)',
+                          style: TextStyle(
+                            color: _saveError != null
+                                ? Colors.redAccent
+                                : const Color(0xFF00E676),
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
                             onPressed: _restart,
                             icon: const Icon(Icons.replay),
-                            label: const Text('Correr otra vez'),
+                            label: const Text('Volver a correr'),
                           ),
-                          const SizedBox(width: 10),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await _restorePortrait();
-                              if (!context.mounted) return;
-                              await Navigator.of(context).push(
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                   builder: (_) => LeaderboardScreen(
                                     controller: widget.controller,
@@ -521,24 +609,22 @@ class _RaceScreenState extends State<RaceScreen> {
                                   ),
                                 ),
                               );
-                              if (mounted) _enterLandscape();
                             },
                             icon: const Icon(Icons.leaderboard),
-                            label: const Text('Clasificación'),
+                            label: const Text('Ver clasificación'),
                           ),
-                          const SizedBox(width: 10),
-                          TextButton(
-                            onPressed: _exitToGarage,
-                            child: const Text('Garaje'),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(true),
+                          child: const Text('Volver al garaje'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -558,27 +644,28 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.65),
+        color: Colors.black.withValues(alpha: 0.68),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: accent.withValues(alpha: 0.6)),
       ),
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '${title.toUpperCase()} ',
+            title,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 8,
               fontWeight: FontWeight.w800,
               color: accent,
+              letterSpacing: 0.8,
             ),
           ),
           Text(
             value,
             style: const TextStyle(
-              fontSize: 14,
+              fontSize: 13,
               fontWeight: FontWeight.w900,
               color: Colors.white,
             ),
@@ -598,13 +685,13 @@ class _HudIconBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.65),
+      color: Colors.black.withValues(alpha: 0.68),
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(9),
+          padding: const EdgeInsets.all(8),
           child: Icon(icon, color: Colors.white, size: 18),
         ),
       ),
@@ -643,16 +730,19 @@ class _HoldBtn extends StatelessWidget {
           shape: BoxShape.circle,
           color: active
               ? color.withValues(alpha: 0.9)
-              : Colors.black.withValues(alpha: 0.56),
+              : Colors.black.withValues(alpha: 0.58),
           border: Border.all(
             color: active ? Colors.white : Colors.white38,
             width: active ? 2.5 : 1.5,
           ),
+          boxShadow: active
+              ? [BoxShadow(color: color.withValues(alpha: 0.55), blurRadius: 14)]
+              : null,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: Colors.white, size: size * 0.42),
+            Icon(icon, color: Colors.white, size: size * 0.44),
             Text(
               label,
               style: const TextStyle(

@@ -302,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: _isSimulating ? null : _openRaceScreen,
               icon: const Icon(Icons.play_arrow_rounded, size: 28),
               label: const Text(
-                'CORRER 3D · HORIZONTAL',
+                'CORRER 3D · ASPHALT',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w900,
