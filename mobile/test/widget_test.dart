@@ -64,11 +64,11 @@ void main() {
     expect(find.text('Piloto'), findsOneWidget);
     expect(find.text('Circuito'), findsOneWidget);
     expect(find.byKey(const Key('car-viewer-slot')), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -520));
+    await tester.pump();
     expect(find.text('INICIAR CARRERA 3D (2 VUELTAS)'), findsOneWidget);
     expect(find.text('Iniciar / Registrar vuelta'), findsOneWidget);
-
-    await tester.drag(find.byType(ListView).first, const Offset(0, -420));
-    await tester.pump();
     expect(find.text('Sincronizar'), findsOneWidget);
     expect(find.text('Pendientes: 0'), findsOneWidget);
   });
@@ -80,6 +80,26 @@ void main() {
     expect(
       raceLevels.last.botSpeedScale,
       greaterThan(raceLevels.first.botSpeedScale),
+    );
+  });
+
+  test('drivers have varied stats and all 4 AI behaviors exist', () {
+    expect(
+      catalogDrivers.map((d) => d.behavior).toSet(),
+      equals({
+        AiBehavior.chaser,
+        AiBehavior.ambusher,
+        AiBehavior.evader,
+        AiBehavior.random,
+      }),
+    );
+    expect(
+      catalogDrivers.map((d) => d.topSpeedRating).toSet().length,
+      greaterThan(5),
+    );
+    expect(
+      catalogDrivers.map((d) => d.maxHp).toSet().length,
+      greaterThan(5),
     );
   });
 

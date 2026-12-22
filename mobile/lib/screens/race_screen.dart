@@ -45,9 +45,11 @@ class _RaceScreenState extends State<RaceScreen> {
   int _takedowns = 0;
   int _currentLap = 1;
   late int _totalLaps = widget.level.laps;
+  int _hpPct = 100;
   bool _offTrack = false;
   bool _autoGas = true;
   bool _ready = false;
+  bool _wrecked = false;
 
   String _countdownLabel = '';
   String _eventText = '';
@@ -176,6 +178,16 @@ class _RaceScreenState extends State<RaceScreen> {
           HapticFeedback.vibrate();
           _flashEvent('¡DERRIBO! +NITRO', const Color(0xFF00E5FF));
           break;
+        case 'explode':
+          _audio.playExplosion();
+          HapticFeedback.vibrate();
+          _flashEvent('¡EXPLOSIÓN! +NITRO', Colors.deepOrangeAccent);
+          break;
+        case 'repair':
+          _audio.playGo();
+          HapticFeedback.lightImpact();
+          _flashEvent('+30 SALUD', const Color(0xFF00E676));
+          break;
         case 'barrier':
           _audio.playCrash();
           HapticFeedback.heavyImpact();
@@ -202,7 +214,7 @@ class _RaceScreenState extends State<RaceScreen> {
     }
     if (msg.startsWith('hud:')) {
       final parts = msg.split(':');
-      if (parts.length >= 9) {
+      if (parts.length >= 10) {
         setState(() {
           _kmh = int.tryParse(parts[1]) ?? _kmh;
           _pos = int.tryParse(parts[2]) ?? _pos;
@@ -212,8 +224,22 @@ class _RaceScreenState extends State<RaceScreen> {
           _takedowns = int.tryParse(parts[6]) ?? _takedowns;
           _currentLap = int.tryParse(parts[7]) ?? _currentLap;
           _totalLaps = int.tryParse(parts[8]) ?? _totalLaps;
+          _hpPct = int.tryParse(parts[9]) ?? _hpPct;
         });
       }
+      return;
+    }
+    if (msg.startsWith('wrecked:')) {
+      final parts = msg.split(':');
+      _audio.playExplosion();
+      HapticFeedback.vibrate();
+      setState(() {
+        _wrecked = true;
+        _hpPct = 0;
+        if (parts.length >= 4) {
+          _takedowns = int.tryParse(parts[3]) ?? _takedowns;
+        }
+      });
       return;
     }
     if (msg.startsWith('finish:')) {
@@ -261,6 +287,8 @@ class _RaceScreenState extends State<RaceScreen> {
   void _restart() {
     setState(() {
       _finished = false;
+      _wrecked = false;
+      _hpPct = 100;
       _finishBestLapMs = null;
       _finishPos = null;
       _finishPts = null;
@@ -408,8 +436,61 @@ class _RaceScreenState extends State<RaceScreen> {
                 ),
               ),
 
+            // Barra de salud (HP) compacta debajo del HUD superior.
+            Positioned(
+              left: 14,
+              top: 60,
+              child: Container(
+                width: 148,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.68),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _hpPct > 55
+                        ? const Color(0xFF00E676)
+                        : (_hpPct > 25 ? Colors.amberAccent : Colors.redAccent),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'SALUD $_hpPct%',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w900,
+                        color: _hpPct > 55
+                            ? const Color(0xFF00E676)
+                            : (_hpPct > 25
+                                ? Colors.amberAccent
+                                : Colors.redAccent),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: (_hpPct / 100).clamp(0.0, 1.0),
+                        minHeight: 6,
+                        backgroundColor: Colors.white12,
+                        valueColor: AlwaysStoppedAnimation(
+                          _hpPct > 55
+                              ? const Color(0xFF00E676)
+                              : (_hpPct > 25
+                                  ? Colors.amberAccent
+                                  : Colors.redAccent),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
             // Controles verticales.
-            if (_ready && !_finished)
+            if (_ready && !_finished && !_wrecked)
               Positioned(
                 left: 14,
                 right: 14,
@@ -564,6 +645,58 @@ class _RaceScreenState extends State<RaceScreen> {
                       ],
                     ),
                   ],
+                ),
+              ),
+
+            // Tarjeta cuando el auto explota por llegar a 0 de salud.
+            if (_wrecked)
+              Container(
+                color: Colors.black.withValues(alpha: 0.78),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.all(22),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.local_fire_department,
+                          size: 54,
+                          color: Colors.deepOrangeAccent,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '¡AUTO DESTRUIDO!',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                color: Colors.redAccent,
+                              ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Vuelta $_currentLap/$_totalLaps · KO: $_takedowns',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _restart,
+                            icon: const Icon(Icons.replay),
+                            label: const Text('Reintentar carrera'),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(true),
+                          child: const Text('Volver al garaje'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
 

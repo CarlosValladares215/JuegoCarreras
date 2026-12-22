@@ -363,7 +363,51 @@ class _HomeScreenState extends State<HomeScreen> {
                 accentColor: selectedDriver.accentColor,
                 badgeText: '#${selectedDriver.number} ${selectedDriver.team}',
               ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
+          // Estadísticas diferenciadas del monoplaza y tipo de rival IA.
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${selectedDriver.name} · ${selectedDriver.maxHp} HP',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Chip(
+                        label: Text(
+                          'IA: ${selectedDriver.behaviorLabel}',
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      _MiniStat('VEL', selectedDriver.topSpeedRating, Colors.redAccent),
+                      const SizedBox(width: 8),
+                      _MiniStat('ACE', selectedDriver.accelRating, Colors.amberAccent),
+                      const SizedBox(width: 8),
+                      _MiniStat('HP', selectedDriver.armorRating, const Color(0xFF00E676)),
+                      const SizedBox(width: 8),
+                      _MiniStat('MAN', selectedDriver.handlingRating, const Color(0xFF29B6F6)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
 
           // Botón principal: carrera 3D vertical con niveles y múltiples vueltas.
           SizedBox(
@@ -468,6 +512,43 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat(this.label, this.value, this.color);
+
+  final String label;
+  final int value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$label $value',
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: value / 100,
+              minHeight: 5,
+              backgroundColor: Colors.white12,
+              valueColor: AlwaysStoppedAnimation(color),
+            ),
+          ),
         ],
       ),
     );

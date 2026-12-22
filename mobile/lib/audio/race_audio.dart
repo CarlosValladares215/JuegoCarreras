@@ -17,6 +17,8 @@ class RaceAudio {
 
   Future<void> playCrash() => _play(_sfxPlayer, 'audio/crash.wav', 0.9);
 
+  Future<void> playExplosion() => _play(_sfxPlayer, 'audio/explosion.wav', 1.0);
+
   Future<void> playFinish() => _play(_sfxPlayer, 'audio/finish.wav', 0.95);
 
   Future<void> _play(AudioPlayer player, String asset, double volume) async {
