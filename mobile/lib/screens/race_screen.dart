@@ -47,6 +47,8 @@ class _RaceScreenState extends State<RaceScreen> {
   late int _totalLaps = widget.level.laps;
   int _hpPct = 100;
   int _shieldSec = 0;
+  int _stars = 0;
+  int _bonusPts = 0;
   bool _offTrack = false;
   bool _autoGas = true;
   bool _ready = false;
@@ -194,6 +196,11 @@ class _RaceScreenState extends State<RaceScreen> {
           HapticFeedback.mediumImpact();
           _flashEvent('¡RIVALES AGRESIVOS!', Colors.redAccent);
           break;
+        case 'star':
+          _audio.playStar();
+          HapticFeedback.lightImpact();
+          _flashEvent('★ +50 PTS!', Colors.amberAccent);
+          break;
         case 'barrier':
           _audio.playCrash();
           HapticFeedback.heavyImpact();
@@ -232,6 +239,10 @@ class _RaceScreenState extends State<RaceScreen> {
           _totalLaps = int.tryParse(parts[8]) ?? _totalLaps;
           _hpPct = int.tryParse(parts[9]) ?? _hpPct;
           _shieldSec = int.tryParse(parts[10]) ?? _shieldSec;
+          if (parts.length >= 13) {
+            _stars = int.tryParse(parts[11]) ?? _stars;
+            _bonusPts = int.tryParse(parts[12]) ?? _bonusPts;
+          }
         });
       }
       return;
@@ -246,6 +257,10 @@ class _RaceScreenState extends State<RaceScreen> {
         if (parts.length >= 4) {
           _takedowns = int.tryParse(parts[3]) ?? _takedowns;
         }
+        if (parts.length >= 6) {
+          _stars = int.tryParse(parts[4]) ?? _stars;
+          _bonusPts = int.tryParse(parts[5]) ?? _bonusPts;
+        }
       });
       return;
     }
@@ -257,6 +272,8 @@ class _RaceScreenState extends State<RaceScreen> {
         final pts = int.tryParse(parts[3]) ?? 0;
         final td =
             parts.length >= 5 ? (int.tryParse(parts[4]) ?? _takedowns) : _takedowns;
+        final sc = parts.length >= 7 ? (int.tryParse(parts[6]) ?? _stars) : _stars;
+        final bp = parts.length >= 8 ? (int.tryParse(parts[7]) ?? _bonusPts) : _bonusPts;
         _audio.playFinish();
         HapticFeedback.heavyImpact();
         setState(() {
@@ -265,6 +282,8 @@ class _RaceScreenState extends State<RaceScreen> {
           _finishPos = pos;
           _finishPts = pts;
           _takedowns = td;
+          _stars = sc;
+          _bonusPts = bp;
         });
         _persistLap(bestMs);
       }
@@ -296,6 +315,8 @@ class _RaceScreenState extends State<RaceScreen> {
       _finished = false;
       _wrecked = false;
       _hpPct = 100;
+      _stars = 0;
+      _bonusPts = 0;
       _finishBestLapMs = null;
       _finishPos = null;
       _finishPts = null;
@@ -443,60 +464,73 @@ class _RaceScreenState extends State<RaceScreen> {
                 ),
               ),
 
-            // Barra de salud (HP) compacta debajo del HUD superior.
+            // Barra de salud (HP) + estrellas recolectadas debajo del HUD superior.
             Positioned(
               left: 14,
               top: 60,
-              child: Container(
-                width: 148,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.68),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: _hpPct > 55
-                        ? const Color(0xFF00E676)
-                        : (_hpPct > 25 ? Colors.amberAccent : Colors.redAccent),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _shieldSec > 0
-                          ? 'ESCUDO ${_shieldSec}s · HP $_hpPct%'
-                          : 'SALUD $_hpPct%',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w900,
-                        color: _shieldSec > 0
-                            ? const Color(0xFF00E5FF)
-                            : (_hpPct > 55
-                                ? const Color(0xFF00E676)
-                                : (_hpPct > 25
-                                    ? Colors.amberAccent
-                                    : Colors.redAccent)),
+              child: Row(
+                children: [
+                  Container(
+                    width: 148,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.68),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _hpPct > 55
+                            ? const Color(0xFF00E676)
+                            : (_hpPct > 25
+                                ? Colors.amberAccent
+                                : Colors.redAccent),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (_hpPct / 100).clamp(0.0, 1.0),
-                        minHeight: 6,
-                        backgroundColor: Colors.white12,
-                        valueColor: AlwaysStoppedAnimation(
-                          _hpPct > 55
-                              ? const Color(0xFF00E676)
-                              : (_hpPct > 25
-                                  ? Colors.amberAccent
-                                  : Colors.redAccent),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _shieldSec > 0
+                              ? 'ESCUDO ${_shieldSec}s · HP $_hpPct%'
+                              : 'SALUD $_hpPct%',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w900,
+                            color: _shieldSec > 0
+                                ? const Color(0xFF00E5FF)
+                                : (_hpPct > 55
+                                    ? const Color(0xFF00E676)
+                                    : (_hpPct > 25
+                                        ? Colors.amberAccent
+                                        : Colors.redAccent)),
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 2),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: (_hpPct / 100).clamp(0.0, 1.0),
+                            minHeight: 6,
+                            backgroundColor: Colors.white12,
+                            valueColor: AlwaysStoppedAnimation(
+                              _hpPct > 55
+                                  ? const Color(0xFF00E676)
+                                  : (_hpPct > 25
+                                      ? Colors.amberAccent
+                                      : Colors.redAccent),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  _Badge(
+                    title: '★ BONUS',
+                    value: '$_stars (+$_bonusPts)',
+                    accent: Colors.amberAccent,
+                  ),
+                ],
               ),
             ),
 
@@ -689,7 +723,7 @@ class _RaceScreenState extends State<RaceScreen> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Vuelta $_currentLap/$_totalLaps · KO: $_takedowns',
+                          'Vuelta $_currentLap/$_totalLaps · KO: $_takedowns · ★ $_stars (+$_bonusPts pts)',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                         const SizedBox(height: 18),
@@ -743,7 +777,8 @@ class _RaceScreenState extends State<RaceScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'P$_finishPos/12  ·  $_finishPts pts  ·  KO: $_takedowns',
+                          'P$_finishPos/12  ·  $_finishPts pts  ·  KO: $_takedowns\n★ Estrellas: $_stars (+$_bonusPts pts bonus)',
+                          textAlign: TextAlign.center,
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium
