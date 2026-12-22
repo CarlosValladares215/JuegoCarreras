@@ -1,0 +1,122 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:formula_uno_mobile/data/catalog.dart';
+import 'package:formula_uno_mobile/data/lap_store.dart';
+import 'package:formula_uno_mobile/data/models.dart';
+import 'package:formula_uno_mobile/game/race_engine.dart';
+import 'package:formula_uno_mobile/game/track_data.dart';
+import 'package:formula_uno_mobile/logic/race_controller.dart';
+import 'package:formula_uno_mobile/main.dart';
+import 'package:formula_uno_mobile/widgets/f1_car_viewer.dart';
+
+class _NoopLapStore implements LapStore {
+  @override
+  Future<int> countByStatus(String status, {String? trackId}) async => 0;
+
+  @override
+  Future<List<CachedLeaderboardEntry>> getCachedLeaderboard(
+          String trackId) async =>
+      const [];
+
+  @override
+  Future<List<LapRecord>> getPendingLaps() async => const [];
+
+  @override
+  Future<List<LapRecord>> getPendingLapsForTrack(String trackId) async =>
+      const [];
+
+  @override
+  Future<TrackSyncState?> getTrackSyncState(String trackId) async => null;
+
+  @override
+  Future<void> insertLap(LapRecord lap) async {}
+
+  @override
+  Future<void> replaceLeaderboardAndSyncState({
+    required String trackId,
+    required DateTime serverTime,
+    required DateTime lastSyncedAt,
+    required List<CachedLeaderboardEntry>? entries,
+  }) async {}
+
+  @override
+  Future<void> updateLapStatus({
+    required String id,
+    required String status,
+    String? rejectReason,
+  }) async {}
+}
+
+void main() {
+  testWidgets('shows selectors, 3D slot, simulated lap button, and sync',
+      (tester) async {
+    await tester.pumpWidget(
+      FormulaUnoApp(
+        controller: RaceController(store: _NoopLapStore()),
+        carViewer: const SizedBox(
+          key: Key('car-viewer-slot'),
+          height: 220,
+        ),
+      ),
+    );
+
+    expect(find.text('Piloto'), findsOneWidget);
+    expect(find.text('Circuito'), findsOneWidget);
+    expect(find.byKey(const Key('car-viewer-slot')), findsOneWidget);
+    expect(find.text('CORRER 3D · HORIZONTAL'), findsOneWidget);
+    expect(find.text('Iniciar / Registrar vuelta'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pump();
+    expect(find.text('Sincronizar'), findsOneWidget);
+    expect(find.text('Pendientes: 0'), findsOneWidget);
+  });
+
+  test('RaceEngine spawns 12 distinct cars and runs 3-2-1-GO countdown', () {
+    final steps = <int>[];
+    var went = false;
+    final engine = RaceEngine(
+      track: buildCircuit('trk-desierto'),
+      playerDriverId: 'drv-03',
+      onCountdownStep: steps.add,
+      onGo: () => went = true,
+    );
+
+    expect(engine.racers.length, 12);
+    expect(
+      engine.racers.map((r) => r.driver.primaryColor.toARGB32()).toSet().length,
+      12,
+    );
+    expect(engine.phase, RacePhase.countdown);
+
+    for (var i = 0; i < 80; i++) {
+      engine.update(0.05);
+    }
+
+    expect(steps, [3, 2, 1]);
+    expect(went, isTrue);
+    expect(engine.phase, RacePhase.racing);
+
+    final startPos = engine.player.position;
+    engine.steerRight = true;
+    for (var i = 0; i < 30; i++) {
+      engine.update(0.05);
+    }
+    expect((engine.player.position - startPos).distance, greaterThan(40));
+    expect(catalogDrivers.length, 12);
+  });
+
+  test('all 3 circuits generate valid closed splines with scenery', () {
+    for (final track in catalogTracks) {
+      final circuit = buildCircuit(track.id);
+      expect(circuit.points.length, greaterThan(150));
+      expect(circuit.props.length, greaterThan(10));
+    }
+  });
+
+  test('F1CarViewer defaults to bundled offline car.glb asset', () {
+    const viewer = F1CarViewer();
+    expect(viewer.assetPath, 'assets/models/car.glb');
+    expect(viewer.assetPath.startsWith('http'), isFalse);
+  });
+}

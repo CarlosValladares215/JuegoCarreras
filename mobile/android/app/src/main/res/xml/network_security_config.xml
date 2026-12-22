@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Permite HTTP sin cifrar solo para desarrollo local:
+         - localhost / 127.0.0.1: proxy interno offline de model_viewer_plus
+         - 10.0.2.2: host del emulador Android hacia el backend local
+         - 192.168.229.130: VM Docker de desarrollo del laboratorio -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">192.168.229.130</domain>
+    </domain-config>
+</network-security-config>
