@@ -4,9 +4,93 @@ Proyecto didáctico con backend **Rust en 3 capas** (`axum`, `sqlx`, PostgreSQL)
 
 ## Arquitectura de la solución
 
-```text
-Backend:  presentation (HTTP / Axum) ──► business (reglas + traits, sin Axum ni SQLx) ◄── persistence (PostgreSQL / SQLx)
-Mobile:   screens / widgets ──► logic (RaceController) ──► data (LapStore / SQLite) + game (LocalAssetServer + Three.js 3D)
+### 1. Vista general de extremo a extremo
+
+```mermaid
+flowchart LR
+    subgraph BLENDER["Autoría 3D (offline)"]
+        B["Blender 5.3 + blenderwright"] --> GLB["car.glb (213 KB, 9 PBR)"]
+    end
+
+    subgraph MOBILE["App Móvil Flutter (offline-first)"]
+        UI["Screens y Widgets (Garaje, Carrera, Clasificación)"]
+        CTRL["RaceController (lógica y sync)"]
+        AUDIO["RaceAudio (audioplayers + 9 WAV locales)"]
+        SRV["LocalAssetServer (127.0.0.1 loopback)"]
+        WEB["WebView Three.js (showroom.html / race_3d.html)"]
+        SQLITE[("SQLite local (sqflite v2)")]
+
+        UI --> CTRL
+        UI --> AUDIO
+        UI --> WEB
+        SRV --> WEB
+        GLB -. "Empaquetado en APK" .-> SRV
+        CTRL <--> SQLITE
+    end
+
+    subgraph VM["VM Docker Compose (puerto 8080)"]
+        PRES["presentation/ (Axum HTTP)"]
+        BUS["business/ (RaceService + trait RaceRepository)"]
+        PERS["persistence/ (PgRaceRepository / SQLx)"]
+        PG[("PostgreSQL 16")]
+
+        PRES --> BUS
+        PERS --> BUS
+        PERS <--> PG
+    end
+
+    CTRL -- "HTTP JSON (POST /sync/batch, GET /leaderboard)" --> PRES
+```
+
+### 2. Backend Rust en 3 capas (dependencia en un solo sentido)
+
+```mermaid
+flowchart TD
+    M["main.rs (conecta capas y corre migraciones)"]
+    P["presentation/ (axum, DTOs JSON, códigos HTTP 200/201/409/422)"]
+    B["business/ (reglas de dominio y trait RaceRepository - sin axum ni sqlx)"]
+    D["persistence/ (sqlx::query, ON CONFLICT DO NOTHING)"]
+    DB[("PostgreSQL 16 (drivers, tracks, laps)")]
+    MEM["InMemoryRaceRepository (cargo test sin BD)"]
+
+    M --> P
+    M --> B
+    M --> D
+    P --> B
+    D --> B
+    MEM -. "solo pruebas" .-> B
+    D <--> DB
+```
+
+### 3. Flujo de sincronización offline-first
+
+```mermaid
+sequenceDiagram
+    actor J as Jugador (móvil)
+    participant A as RaceScreen / Three.js
+    participant C as RaceController
+    participant S as SQLite (local)
+    participant API as Backend Rust (:8080)
+    participant DB as PostgreSQL
+
+    Note over J,S: Modo avión (sin conexión)
+    J->>A: Completa vuelta o carrera 3D
+    A->>C: finish(bestLapMs)
+    C->>S: INSERT lap (UUID v4, sync_status = pending)
+    J->>C: Abre Clasificación
+    C->>S: Lee leaderboard_cache + vueltas pending
+    S-->>J: Muestra ranking al instante (marca Provisional)
+
+    Note over J,DB: Recupera conexión y pulsa Sincronizar
+    J->>C: Sincronizar
+    C->>S: SELECT laps WHERE sync_status = pending
+    C->>API: POST /sync/batch (lotes de hasta 500)
+    API->>DB: INSERT ... ON CONFLICT (id) DO NOTHING
+    API-->>C: 200 OK (accepted / duplicate / rejected)
+    C->>S: Actualiza estado (synced / rejected + motivo)
+    C->>API: GET /leaderboard?track_id=...&updated_after=server_time
+    API-->>C: changed + entries + nuevo server_time (-5 s)
+    C->>S: Transacción única: guarda caché + server_time
 ```
 
 - **`backend/src/business/`**: `RaceService`, trait `RaceRepository`, `MIN_LAP_MS = 40_000`, `MAX_BATCH_SIZE = 500`, validación del catálogo (12 pilotos y 3 circuitos), idempotencia por `UUID v4`, desempate (`best_lap_ms` → `recorded_at` → `id`), puntos F1 (`25, 18, 15, 12, 10, 8, 6, 4, 2, 1`, `0` desde el 11.º) y `server_time` capturado **antes** de consultar (`Utc::now() - 5 s`). **Sin imports de `axum` ni `sqlx`.**
