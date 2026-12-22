@@ -574,7 +574,8 @@
     const shieldRingMat = new THREE.MeshBasicMaterial({
       color: 0x84ffff, side: THREE.DoubleSide, transparent: true, opacity: 0.75,
     });
-    for (const [seg, lane] of [[34, 4.2], [112, -3.5], [184, 3.8]]) {
+    // 1 solo orbe raro de INVENCIBILIDAD (6 s) con reaparición larga (45 s).
+    for (const [seg, lane] of [[112, -3.5]]) {
       const { pos } = placeOnTrack(seg, lane);
       const g = new THREE.Group();
       const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 0), shieldOrbMat);
@@ -845,6 +846,9 @@
         r.wrecked = false;
         r.hp = r.maxHp;
         r.botHitCd = 0;
+        r.botBoostCharge = 0.8 + Math.random() * 0.2;
+        r.botBoostTimer = 0;
+        r.botBoostCd = 2.5 + Math.random() * 4.5;
         r.aiWanderTimer = 0;
         r.aiTargetLane = lane;
         r.aiSpeedMod = 1.0;
@@ -920,6 +924,7 @@
           pos: new THREE.Vector3(), angle: 0, speed: 0, trackIdx: 0, laneOffset: 0,
           aiBase: (29 + d.spd * 0.145) * BOT_SCALE,
           maxHp, hp: maxHp, wrecked: false, botHitCd: 0,
+          botBoostCharge: 0.85, botBoostTimer: 0, botBoostCd: 3.0,
           aiWanderTimer: 0, aiTargetLane: 0, aiSpeedMod: 1.0,
           sector: 0, lap: 1, lapStartSec: 0, bestLapMs: null,
           progress: 0, finished: false, finishTotalMs: null,
@@ -1038,10 +1043,13 @@
               spawnSparks(mid, heavy ? 0x00e5ff : 0xffca28, heavy ? 14 : 8, 7);
               shake = Math.max(shake, heavy ? 0.95 : 0.55);
 
-              if ((pl.boosting || invincibleTimer > 0) && !bot.wrecked) {
-                const dmg = invincibleTimer > 0 ? 999 : 68;
-                const exploded = applyDamage(bot, dmg, true);
-                applyDamage(pl, 5, false);
+              if (invincibleTimer > 0 && !bot.wrecked) {
+                // Solo con INVENCIBILIDAD puedes embestir por detrás sin recibir daño.
+                applyDamage(bot, 999, true);
+              } else if (pl.boosting && !bot.wrecked) {
+                // Con Nitro normal sí recibes daño real al chocar por detrás.
+                applyDamage(pl, Math.min(28, 14 + relSpeed * 0.35), false);
+                const exploded = applyDamage(bot, 68, true);
                 if (!exploded) {
                   takedowns++;
                   bot.spinTimer = 1.15;
@@ -1138,7 +1146,7 @@
         so.mesh.position.y = 1.65 + Math.sin(so.phase) * 0.32;
         const d = Math.hypot(player.pos.x - so.pos.x, player.pos.z - so.pos.z);
         if (d < CAR_RADIUS + so.radius) {
-          so.cd = 18.0;
+          so.cd = 45.0;
           so.mesh.visible = false;
           invincibleTimer = 6.0;
           boostCharge = Math.min(1, boostCharge + 0.25);
@@ -1357,8 +1365,33 @@
               r.angle += Math.max(-2.9 * dt, Math.min(2.9 * dt, delta));
               const dot = trackTans[lookIdx].dot(trackTans[farIdx]);
               const sharp = Math.max(0, Math.min(1, 1 - dot));
-              const targetSpeed = Math.max(20, r.aiBase * speedMod * (1 - sharp * 0.42));
-              r.speed += (r.speed < targetSpeed ? 28 : -32) * dt;
+
+              // Todos los bots pueden activar Nitro (en rectas, persecución o al pisar pads).
+              r.botBoostCd = Math.max(0, r.botBoostCd - dt);
+              if (r.botBoostTimer > 0) {
+                r.botBoostTimer = Math.max(0, r.botBoostTimer - dt);
+                r.botBoostCharge = Math.max(0, r.botBoostCharge - dt * 0.45);
+              } else {
+                r.botBoostCharge = Math.min(1, r.botBoostCharge + dt * 0.12);
+                if (sharp < 0.22 && r.botBoostCd <= 0 && r.botBoostCharge > 0.55) {
+                  r.botBoostTimer = 1.6 + Math.random() * 1.1;
+                  r.botBoostCd = 5.0 + Math.random() * 5.0;
+                }
+              }
+              // Pads de Nitro también impulsan a los bots.
+              for (const bp of boostPads) {
+                if (Math.hypot(r.pos.x - bp.pos.x, r.pos.z - bp.pos.z) < CAR_RADIUS + bp.radius) {
+                  r.botBoostTimer = Math.max(r.botBoostTimer, 1.1);
+                  r.botBoostCharge = Math.min(1, r.botBoostCharge + 0.25);
+                }
+              }
+              r.boosting = r.botBoostTimer > 0;
+              r.flame.visible = r.boosting;
+              if (r.tailMat) r.tailMat.emissiveIntensity = r.boosting ? 4.5 : 1.5;
+
+              const boostMul = r.boosting ? 1.24 : 1.0;
+              const targetSpeed = Math.max(20, r.aiBase * speedMod * boostMul * (1 - sharp * 0.42));
+              r.speed += (r.speed < targetSpeed ? (r.boosting ? 40 : 28) : -32) * dt;
               r.pos.x += Math.sin(r.angle) * r.speed * dt;
               r.pos.z += Math.cos(r.angle) * r.speed * dt;
               r.trackIdx = closestTrackIndex(r.pos).index;
