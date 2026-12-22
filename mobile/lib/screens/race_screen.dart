@@ -6,24 +6,26 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../audio/race_audio.dart';
 import '../data/catalog.dart';
+import '../data/levels.dart';
 import '../game/local_asset_server.dart';
 import '../logic/race_controller.dart';
 import 'leaderboard_screen.dart';
 
-/// Carrera 3D VERTICAL estilo Asphalt Java usando `car.glb` real de Blender
-/// (12 clones repintados por equipo), choques, takedowns, conos, aceite,
-/// barreras de neumáticos y pads de Nitro — 100% offline.
+/// Carrera 3D vertical usando `car.glb` real de Blender (12 clones repintados
+/// por equipo), múltiples vueltas, niveles de dificultad, colisiones y obstáculos.
 class RaceScreen extends StatefulWidget {
   const RaceScreen({
     super.key,
     required this.controller,
     required this.driverId,
     required this.trackId,
+    required this.level,
   });
 
   final RaceController controller;
   final String driverId;
   final String trackId;
+  final RaceLevel level;
 
   @override
   State<RaceScreen> createState() => _RaceScreenState();
@@ -41,6 +43,8 @@ class _RaceScreenState extends State<RaceScreen> {
   int _lapMs = 0;
   int _drsPct = 100;
   int _takedowns = 0;
+  int _currentLap = 1;
+  late int _totalLaps = widget.level.laps;
   bool _offTrack = false;
   bool _autoGas = true;
   bool _ready = false;
@@ -57,7 +61,7 @@ class _RaceScreenState extends State<RaceScreen> {
   bool _boost = false;
 
   bool _finished = false;
-  int? _finishLapMs;
+  int? _finishBestLapMs;
   int? _finishPos;
   int? _finishPts;
   String? _saveError;
@@ -74,9 +78,12 @@ class _RaceScreenState extends State<RaceScreen> {
 
   Future<void> _boot3D() async {
     try {
-      final url = await _server.start(
+      final url = await _server.startRace(
         trackId: widget.trackId,
         driverId: widget.driverId,
+        laps: widget.level.laps,
+        level: widget.level.level,
+        botScale: widget.level.botSpeedScale,
       );
       final web = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -99,7 +106,7 @@ class _RaceScreenState extends State<RaceScreen> {
       _eventText = text;
       _eventColor = color;
     });
-    _eventHideTimer = Timer(const Duration(milliseconds: 950), () {
+    _eventHideTimer = Timer(const Duration(milliseconds: 1100), () {
       if (mounted) setState(() => _eventText = '');
     });
   }
@@ -135,6 +142,28 @@ class _RaceScreenState extends State<RaceScreen> {
       HapticFeedback.selectionClick();
       return;
     }
+    if (msg.startsWith('lap:')) {
+      final parts = msg.split(':');
+      if (parts.length >= 4) {
+        final cur = int.tryParse(parts[1]) ?? _currentLap;
+        final total = int.tryParse(parts[2]) ?? _totalLaps;
+        final lapMs = int.tryParse(parts[3]);
+        _audio.playCountdown();
+        HapticFeedback.mediumImpact();
+        setState(() {
+          _currentLap = cur;
+          _totalLaps = total;
+        });
+        if (lapMs != null && lapMs > 40000) {
+          _persistLap(lapMs);
+        }
+        _flashEvent(
+          cur == total ? '¡ÚLTIMA VUELTA!' : 'VUELTA $cur/$total',
+          cur == total ? Colors.amberAccent : const Color(0xFF00E676),
+        );
+      }
+      return;
+    }
     if (msg.startsWith('evt:')) {
       switch (msg.substring(4)) {
         case 'crash':
@@ -145,7 +174,7 @@ class _RaceScreenState extends State<RaceScreen> {
         case 'takedown':
           _audio.playCrash();
           HapticFeedback.vibrate();
-          _flashEvent('¡TAKEDOWN! +NITRO', const Color(0xFF00E5FF));
+          _flashEvent('¡DERRIBO! +NITRO', const Color(0xFF00E5FF));
           break;
         case 'barrier':
           _audio.playCrash();
@@ -173,7 +202,7 @@ class _RaceScreenState extends State<RaceScreen> {
     }
     if (msg.startsWith('hud:')) {
       final parts = msg.split(':');
-      if (parts.length >= 7) {
+      if (parts.length >= 9) {
         setState(() {
           _kmh = int.tryParse(parts[1]) ?? _kmh;
           _pos = int.tryParse(parts[2]) ?? _pos;
@@ -181,6 +210,8 @@ class _RaceScreenState extends State<RaceScreen> {
           _drsPct = int.tryParse(parts[4]) ?? _drsPct;
           _offTrack = parts[5] == '1';
           _takedowns = int.tryParse(parts[6]) ?? _takedowns;
+          _currentLap = int.tryParse(parts[7]) ?? _currentLap;
+          _totalLaps = int.tryParse(parts[8]) ?? _totalLaps;
         });
       }
       return;
@@ -188,20 +219,21 @@ class _RaceScreenState extends State<RaceScreen> {
     if (msg.startsWith('finish:')) {
       final parts = msg.split(':');
       if (parts.length >= 4) {
-        final ms = int.tryParse(parts[1]) ?? 65000;
+        final bestMs = int.tryParse(parts[1]) ?? 65000;
         final pos = int.tryParse(parts[2]) ?? _pos;
         final pts = int.tryParse(parts[3]) ?? 0;
-        final td = parts.length >= 5 ? (int.tryParse(parts[4]) ?? _takedowns) : _takedowns;
+        final td =
+            parts.length >= 5 ? (int.tryParse(parts[4]) ?? _takedowns) : _takedowns;
         _audio.playFinish();
         HapticFeedback.heavyImpact();
         setState(() {
           _finished = true;
-          _finishLapMs = ms;
+          _finishBestLapMs = bestMs;
           _finishPos = pos;
           _finishPts = pts;
           _takedowns = td;
         });
-        _persistLap(ms);
+        _persistLap(bestMs);
       }
     }
   }
@@ -229,13 +261,14 @@ class _RaceScreenState extends State<RaceScreen> {
   void _restart() {
     setState(() {
       _finished = false;
-      _finishLapMs = null;
+      _finishBestLapMs = null;
       _finishPos = null;
       _finishPts = null;
       _saveError = null;
       _lapMs = 0;
       _kmh = 0;
       _takedowns = 0;
+      _currentLap = 1;
       _countdownLabel = '';
       _eventText = '';
     });
@@ -280,7 +313,7 @@ class _RaceScreenState extends State<RaceScreen> {
             else
               const Center(child: CircularProgressIndicator()),
 
-            // Barra superior vertical compacta.
+            // Barra superior vertical compacta con nivel y vuelta actual.
             Positioned(
               left: 10,
               right: 10,
@@ -293,9 +326,15 @@ class _RaceScreenState extends State<RaceScreen> {
                   ),
                   const SizedBox(width: 6),
                   _Badge(
-                    title: 'POS',
+                    title: 'NVL ${widget.level.level}',
                     value: 'P$_pos/12',
                     accent: driver.primaryColor,
+                  ),
+                  const SizedBox(width: 6),
+                  _Badge(
+                    title: 'VTA',
+                    value: '$_currentLap/$_totalLaps',
+                    accent: widget.level.accentColor,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -304,12 +343,6 @@ class _RaceScreenState extends State<RaceScreen> {
                       value: _formatMs(_lapMs),
                       accent: Colors.amberAccent,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  _Badge(
-                    title: 'KO',
-                    value: '$_takedowns',
-                    accent: const Color(0xFF00E5FF),
                   ),
                   const SizedBox(width: 6),
                   _HudIconBtn(icon: Icons.videocam, onTap: _toggleCamera),
@@ -322,7 +355,7 @@ class _RaceScreenState extends State<RaceScreen> {
               ),
             ),
 
-            // Banner arcade de impacto / boost / takedown estilo Asphalt.
+            // Banner de eventos en carrera (choque, vuelta, boost, derribo).
             if (_eventText.isNotEmpty)
               Positioned(
                 top: 112,
@@ -346,7 +379,7 @@ class _RaceScreenState extends State<RaceScreen> {
                           color: _eventColor,
                           fontSize: 20,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 1.5,
+                          letterSpacing: 1.4,
                         ),
                       ),
                     ),
@@ -375,7 +408,7 @@ class _RaceScreenState extends State<RaceScreen> {
                 ),
               ),
 
-            // Controles VERTICALES estilo Asphalt Java.
+            // Controles verticales.
             if (_ready && !_finished)
               Positioned(
                 left: 14,
@@ -384,7 +417,6 @@ class _RaceScreenState extends State<RaceScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Fila superior: FRENO (izq) · velocímetro/nitro · NITRO (der).
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.end,
@@ -504,7 +536,6 @@ class _RaceScreenState extends State<RaceScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    // Fila inferior: botones grandes de dirección en ambas esquinas.
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -536,8 +567,8 @@ class _RaceScreenState extends State<RaceScreen> {
                 ),
               ),
 
-            // Tarjeta final de bandera a cuadros.
-            if (_finished && _finishLapMs != null)
+            // Tarjeta final de carrera.
+            if (_finished && _finishBestLapMs != null)
               Container(
                 color: Colors.black.withValues(alpha: 0.75),
                 alignment: Alignment.center,
@@ -555,11 +586,16 @@ class _RaceScreenState extends State<RaceScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '¡BANDERA A CUADROS!',
+                          '¡CARRERA COMPLETADA!',
                           style: Theme.of(context)
                               .textTheme
                               .titleLarge
                               ?.copyWith(fontWeight: FontWeight.w900),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Nivel ${widget.level.level} (${widget.level.title}) · $_totalLaps vueltas',
+                          style: Theme.of(context).textTheme.bodyMedium,
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -574,12 +610,12 @@ class _RaceScreenState extends State<RaceScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${_formatMs(_finishLapMs!)} ($_finishLapMs ms)',
+                          'Mejor vuelta: ${_formatMs(_finishBestLapMs!)}',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          _saveError ?? 'Vuelta guardada offline (pending)',
+                          _saveError ?? 'Vueltas guardadas offline (pending)',
                           style: TextStyle(
                             color: _saveError != null
                                 ? Colors.redAccent
@@ -593,7 +629,7 @@ class _RaceScreenState extends State<RaceScreen> {
                           child: FilledButton.icon(
                             onPressed: _restart,
                             icon: const Icon(Icons.replay),
-                            label: const Text('Volver a correr'),
+                            label: const Text('Correr de nuevo'),
                           ),
                         ),
                         const SizedBox(height: 8),

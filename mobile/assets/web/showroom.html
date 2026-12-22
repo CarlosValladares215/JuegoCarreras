@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+  <title>Showroom 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #141923; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from './GLTFLoader.js';
+
+    const params = new URLSearchParams(window.location.search);
+    let primaryHex = parseInt((params.get('color') || 'e10600').replace('#', ''), 16);
+    let accentHex = parseInt((params.get('accent') || 'ffffff').replace('#', ''), 16);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x141923);
+    scene.fog = new THREE.Fog(0x141923, 12, 28);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(4.6, 2.35, 5.1);
+    camera.lookAt(0, 0.48, 0);
+
+    // Iluminación limpia de estudio (sin manchas ni brillos excesivos).
+    scene.add(new THREE.HemisphereLight(0xdce8ff, 0x1c222d, 1.35));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(5, 8, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    scene.add(key);
+
+    const rim = new THREE.DirectionalLight(0x7cc4ff, 1.15);
+    rim.position.set(-6, 4, -5);
+    scene.add(rim);
+
+    // Plataforma circular de exhibición tipo estudio.
+    const stage = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.35, 3.55, 0.14, 48),
+      new THREE.MeshStandardMaterial({ color: 0x1f2633, roughness: 0.42, metalness: 0.35 })
+    );
+    stage.position.y = -0.07;
+    stage.receiveShadow = true;
+    scene.add(stage);
+
+    const ringMat = new THREE.MeshBasicMaterial({ color: primaryHex });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3.16, 3.28, 64), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.008;
+    scene.add(ring);
+
+    // Sutil grilla técnica debajo del escenario.
+    const grid = new THREE.GridHelper(24, 24, 0x2a3345, 0x1c2230);
+    grid.position.y = -0.15;
+    scene.add(grid);
+
+    let carRoot = null;
+    const redMats = [];
+    const accentMats = [];
+    const stripeMats = [];
+
+    function applyColors(pHex, aHex) {
+      primaryHex = pHex;
+      accentHex = aHex;
+      ringMat.color.setHex(pHex);
+      redMats.forEach((m) => m.color.setHex(pHex));
+      accentMats.forEach((m) => m.color.setHex(aHex));
+      stripeMats.forEach((m) => m.color.setHex(pHex));
+    }
+
+    window.setLivery = (pStr, aStr) => {
+      const p = parseInt(String(pStr).replace('#', ''), 16);
+      const a = parseInt(String(aStr).replace('#', ''), 16);
+      applyColors(p, a);
+    };
+
+    const loader = new GLTFLoader();
+    loader.load('./car.glb', (gltf) => {
+      carRoot = gltf.scene;
+      carRoot.traverse((obj) => {
+        if (!obj.isMesh) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const wrap = (m) => {
+          const nm = m.clone();
+          if (nm.name === 'F1_Red') { nm.metalness = 0.45; nm.roughness = 0.22; redMats.push(nm); }
+          else if (nm.name === 'F1_White') { accentMats.push(nm); }
+          else if (nm.name === 'F1_Tire_Stripe') { stripeMats.push(nm); }
+          return nm;
+        };
+        obj.material = Array.isArray(obj.material) ? obj.material.map(wrap) : wrap(obj.material);
+      });
+      applyColors(primaryHex, accentHex);
+      scene.add(carRoot);
+    });
+
+    // Interacción táctil / arrastre para rotar 360°.
+    let dragging = false;
+    let lastX = 0;
+    let yaw = 0.72;
+    let autoSpin = true;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      autoSpin = false;
+      lastX = e.clientX;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      yaw += (e.clientX - lastX) * 0.012;
+      lastX = e.clientX;
+    });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('pointercancel', () => { dragging = false; });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (autoSpin && !dragging) yaw += dt * 0.45;
+      if (carRoot) carRoot.rotation.y = yaw;
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
-  <title>Formula Uno 3D · Asphalt Edition</title>
+  <title>Formula Uno 3D</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1017; font-family: system-ui, sans-serif; }
@@ -39,7 +39,7 @@
 <body>
   <div id="loading">
     <div class="spinner"></div>
-    <div>CARGANDO ASPHALT 3D...</div>
+    <div>CARGANDO PISTA 3D...</div>
   </div>
   <canvas id="minimap" width="176" height="128"></canvas>
 
@@ -50,6 +50,9 @@
     const params = new URLSearchParams(window.location.search);
     const TRACK_ID = params.get('track') || 'trk-costa';
     const PLAYER_ID = params.get('driver') || 'drv-01';
+    const TOTAL_LAPS = Math.max(1, Math.min(10, parseInt(params.get('laps') || '3', 10) || 3));
+    const LEVEL_NUM = Math.max(1, Math.min(5, parseInt(params.get('level') || '2', 10) || 2));
+    const BOT_SCALE = Math.max(0.75, Math.min(1.35, parseFloat(params.get('botScale') || '1.0') || 1.0));
 
     const DRIVERS = [
       { id: 'drv-01', name: 'Mateo',    num: 16, color: 0xe10600, accent: 0xffffff },
@@ -412,7 +415,7 @@
       }
     }
 
-    // === OBSTÁCULOS ESTRATÉGICOS + PADS DE NITRO ESTILO ASPHALT JAVA ===
+    // === OBSTÁCULOS ESTRATÉGICOS + PADS DE NITRO ===
     const obstacles = [];
     const boostPads = [];
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xff5722, roughness: 0.45 });
@@ -421,7 +424,7 @@
     const tireMatA = new THREE.MeshStandardMaterial({ color: 0x191b20, roughness: 0.9 });
     const tireMatB = new THREE.MeshStandardMaterial({ color: 0xd32f2f, roughness: 0.7 });
 
-    // Textura brillante de flecha nitro tipo Asphalt.
+    // Textura brillante de flecha turbo/nitro sobre el asfalto.
     const padCanvas = document.createElement('canvas');
     padCanvas.width = 128; padCanvas.height = 192;
     const pctx = padCanvas.getContext('2d');
@@ -507,16 +510,31 @@
       boostPads.push({ pos: pos.clone(), mesh: pad, radius: 3.6, cd: 0 });
     }
 
-    // Colocación estratégica alrededor del circuito (siempre deja carril limpio).
-    for (const [seg, lane] of [[24, -4.5], [25, -2.5], [72, 4.2], [73, 2.2], [118, -3.8], [166, 3.6], [206, -4.4], [207, -2.2]]) {
-      addCone(seg, lane);
-    }
-    for (const [seg, lane] of [[48, 6.2], [98, -6.2], [146, 6.2], [188, -6.2], [228, 6.0]]) {
-      addTireBarrier(seg, lane);
-    }
-    for (const [seg, lane] of [[60, -2.5], [130, 1.8], [178, -3.2], [218, 2.8]]) {
-      addOilSlick(seg, lane);
-    }
+    // Colocación estratégica escalada según el nivel (1..5), siempre con carril limpio.
+    const coneSets = [
+      [[24, -4.5], [118, -3.8]],
+      [[24, -4.5], [25, -2.5], [118, -3.8], [206, -4.4]],
+      [[24, -4.5], [25, -2.5], [72, 4.2], [118, -3.8], [166, 3.6], [206, -4.4]],
+      [[24, -4.5], [25, -2.5], [72, 4.2], [73, 2.2], [118, -3.8], [166, 3.6], [206, -4.4], [207, -2.2]],
+      [[24, -4.5], [25, -2.5], [72, 4.2], [73, 2.2], [118, -3.8], [140, 4.4], [166, 3.6], [206, -4.4], [207, -2.2], [230, 3.5]],
+    ];
+    const barrierSets = [
+      [[98, -6.5]],
+      [[48, 6.2], [146, 6.2]],
+      [[48, 6.2], [98, -6.2], [188, -6.2]],
+      [[48, 6.2], [98, -6.2], [146, 6.2], [188, -6.2]],
+      [[48, 6.2], [98, -6.2], [146, 6.2], [188, -6.2], [228, 6.0]],
+    ];
+    const oilSets = [
+      [[130, 1.8]],
+      [[60, -2.5], [178, -3.2]],
+      [[60, -2.5], [130, 1.8], [178, -3.2]],
+      [[60, -2.5], [130, 1.8], [178, -3.2], [218, 2.8]],
+      [[38, 2.6], [60, -2.5], [130, 1.8], [178, -3.2], [218, 2.8]],
+    ];
+    for (const [seg, lane] of coneSets[LEVEL_NUM - 1]) addCone(seg, lane);
+    for (const [seg, lane] of barrierSets[LEVEL_NUM - 1]) addTireBarrier(seg, lane);
+    for (const [seg, lane] of oilSets[LEVEL_NUM - 1]) addOilSlick(seg, lane);
     for (const [seg, lane] of [[16, 0.0], [84, -3.0], [138, 0.0], [198, 2.5], [238, -2.5]]) {
       addBoostPad(seg, lane);
     }
@@ -643,8 +661,9 @@
         r.pos.set(p.x, 0, p.z);
         r.angle = Math.atan2(t.x, t.z);
         r.speed = 0; r.trackIdx = idx; r.laneOffset = lane;
-        r.sector = 0; r.progress = (idx - SEGMENTS) / SEGMENTS;
-        r.finished = false; r.finishLapMs = null;
+        r.sector = 0; r.lap = 1; r.lapStartSec = 0; r.bestLapMs = null;
+        r.progress = (idx - SEGMENTS) / SEGMENTS;
+        r.finished = false; r.finishTotalMs = null;
         r.boosting = false; r.flame.visible = false;
         r.spinTimer = 0; r.nearMissCd = 0; r.bank = 0;
         r.mesh.position.copy(r.pos); r.mesh.rotation.set(0, r.angle, 0);
@@ -654,7 +673,7 @@
 
     function sortedRacers() {
       return [...racers].sort((a, b) => {
-        if (a.finished && b.finished) return (a.finishLapMs || 999999) - (b.finishLapMs || 999999);
+        if (a.finished && b.finished) return (a.finishTotalMs || 999999) - (b.finishTotalMs || 999999);
         if (a.finished !== b.finished) return a.finished ? -1 : 1;
         return b.progress - a.progress;
       });
@@ -693,8 +712,9 @@
         racers.push({
           driver: d, isPlayer: d.id === PLAYER_ID, mesh: carGroup, flame, tailMat,
           pos: new THREE.Vector3(), angle: 0, speed: 0, trackIdx: 0, laneOffset: 0,
-          aiBase: 36 + (grid.length - 1 - i) * 1.15,
-          sector: 0, progress: 0, finished: false, finishLapMs: null,
+          aiBase: (34 + (grid.length - 1 - i) * 1.1) * BOT_SCALE,
+          sector: 0, lap: 1, lapStartSec: 0, bestLapMs: null,
+          progress: 0, finished: false, finishTotalMs: null,
           boosting: false, offTrack: false, bank: 0, spinTimer: 0, nearMissCd: 0,
         });
       }
@@ -730,20 +750,35 @@
     function updateProgress(r) {
       const sector = Math.floor((r.trackIdx * 4) / SEGMENTS);
       if (sector === r.sector + 1) r.sector = sector;
+
+      // Cruce de meta completando los 3 sectores.
       if (r.sector >= 3 && r.trackIdx <= 8 && !r.finished) {
-        r.finished = true;
-        const lapMs = Math.max(40001, Math.round(raceElapsedSec * 2150));
-        r.finishLapMs = lapMs;
-        if (r.isPlayer && phase === 'racing') {
-          phase = 'finished';
-          const pos = sortedRacers().findIndex((x) => x.isPlayer) + 1;
-          postEvent(`finish:${lapMs}:${pos}:${pointsFor(pos)}:${takedowns}`);
+        const lapMs = Math.max(40001, Math.round((raceElapsedSec - r.lapStartSec) * 2150));
+        r.lapStartSec = raceElapsedSec;
+        if (r.bestLapMs === null || lapMs < r.bestLapMs) r.bestLapMs = lapMs;
+        r.sector = 0;
+
+        if (r.lap >= TOTAL_LAPS) {
+          r.finished = true;
+          r.finishTotalMs = Math.round(raceElapsedSec * 2150);
+          if (r.isPlayer && phase === 'racing') {
+            phase = 'finished';
+            const pos = sortedRacers().findIndex((x) => x.isPlayer) + 1;
+            postEvent(`finish:${r.bestLapMs}:${pos}:${pointsFor(pos)}:${takedowns}:${TOTAL_LAPS}`);
+          }
+          return;
         }
-        return;
+
+        r.lap += 1;
+        if (r.isPlayer && phase === 'racing') {
+          postEvent(`lap:${r.lap}:${TOTAL_LAPS}:${lapMs}`);
+        }
       }
-      r.progress = (r.sector === 0 && r.trackIdx > SEGMENTS * 0.7)
+
+      const frac = (r.lap === 1 && r.sector === 0 && r.trackIdx > SEGMENTS * 0.7)
         ? (r.trackIdx - SEGMENTS) / SEGMENTS
         : r.trackIdx / SEGMENTS;
+      r.progress = (r.lap - 1) + frac;
     }
 
     function wrapAngle(a) {
@@ -764,7 +799,7 @@
           const dz = b.pos.z - a.pos.z;
           const dist = Math.hypot(dx, dz);
 
-          // Near-miss estilo Asphalt para recargar nitro.
+          // Rebufo/cercanía para recargar nitro.
           if ((a.isPlayer || b.isPlayer) && dist >= minDist && dist < minDist + 2.8) {
             const pl = a.isPlayer ? a : b;
             const bot = a.isPlayer ? b : a;
@@ -790,7 +825,7 @@
               shake = Math.max(shake, pl.boosting ? 0.95 : 0.6);
 
               if (pl.boosting && bot.spinTimer <= 0) {
-                // ¡TAKEDOWN estilo Asphalt Java!
+                // Impulso y derribo al embestir con Nitro activo.
                 takedowns++;
                 bot.spinTimer = 1.15;
                 bot.speed *= 0.45;
@@ -1026,7 +1061,7 @@
         }
       }
 
-      // Cámara VERTICAL estilo Asphalt Java con shake en choques y FOV en Nitro.
+      // Cámara vertical de persecución con shake en choques y FOV en Nitro.
       const player = racers.find((r) => r.isPlayer);
       if (player) {
         const fwd = new THREE.Vector3(Math.sin(player.angle), 0, Math.cos(player.angle));
@@ -1061,8 +1096,8 @@
           hudTimer = 0;
           const pos = sortedRacers().findIndex((x) => x.isPlayer) + 1;
           const kmh = Math.round(player.speed * 5.9);
-          const lapMs = Math.round(raceElapsedSec * 2150);
-          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}`);
+          const lapMs = Math.round((raceElapsedSec - player.lapStartSec) * 2150);
+          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}:${player.lap}:${TOTAL_LAPS}`);
         }
         drawMinimap();
       }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:formula_uno_mobile/data/catalog.dart';
 import 'package:formula_uno_mobile/data/lap_store.dart';
+import 'package:formula_uno_mobile/data/levels.dart';
 import 'package:formula_uno_mobile/data/models.dart';
 import 'package:formula_uno_mobile/game/race_engine.dart';
 import 'package:formula_uno_mobile/game/track_data.dart';
@@ -63,13 +64,23 @@ void main() {
     expect(find.text('Piloto'), findsOneWidget);
     expect(find.text('Circuito'), findsOneWidget);
     expect(find.byKey(const Key('car-viewer-slot')), findsOneWidget);
-    expect(find.text('CORRER 3D · ASPHALT'), findsOneWidget);
+    expect(find.text('INICIAR CARRERA 3D (2 VUELTAS)'), findsOneWidget);
     expect(find.text('Iniciar / Registrar vuelta'), findsOneWidget);
 
-    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -420));
     await tester.pump();
     expect(find.text('Sincronizar'), findsOneWidget);
     expect(find.text('Pendientes: 0'), findsOneWidget);
+  });
+
+  test('raceLevels defines 5 progressive multi-lap levels', () {
+    expect(raceLevels.length, 5);
+    expect(raceLevels.first.laps, 2);
+    expect(raceLevels.last.laps, 5);
+    expect(
+      raceLevels.last.botSpeedScale,
+      greaterThan(raceLevels.first.botSpeedScale),
+    );
   });
 
   test('RaceEngine spawns 12 distinct cars and runs 3-2-1-GO countdown', () {

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../audio/race_audio.dart';
 import '../data/catalog.dart';
+import '../data/levels.dart';
 import '../logic/race_controller.dart';
 import '../widgets/f1_car_viewer.dart';
 import 'leaderboard_screen.dart';
@@ -33,6 +34,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String _driverId = catalogDrivers.first.id;
   String _trackId = catalogTracks.first.id;
+  int _selectedLevel = 1;
 
   final RaceAudio _audio = RaceAudio();
   Timer? _ticker;
@@ -70,12 +72,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openRaceScreen() async {
+    final level = levelByNumber(_selectedLevel);
     await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => RaceScreen(
           controller: widget.controller,
           driverId: _driverId,
           trackId: _trackId,
+          level: level,
         ),
       ),
     );
@@ -287,26 +291,92 @@ class _HomeScreenState extends State<HomeScreen> {
                 .bodySmall
                 ?.copyWith(color: selectedTrack.badgeColor),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          // Selector de niveles (1..5) con vueltas y dificultad progresivas.
+          SizedBox(
+            height: 62,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: raceLevels.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final lvl = raceLevels[index];
+                final active = lvl.level == _selectedLevel;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _isSimulating
+                      ? null
+                      : () {
+                          setState(() {
+                            _selectedLevel = lvl.level;
+                            _trackId = lvl.trackId;
+                          });
+                          _refreshCounters();
+                        },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? lvl.accentColor.withValues(alpha: 0.22)
+                          : const Color(0xFF171C26),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: active ? lvl.accentColor : const Color(0xFF2A3346),
+                        width: active ? 1.8 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'NVL ${lvl.level} · ${lvl.title}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: active ? Colors.white : Colors.white70,
+                          ),
+                        ),
+                        Text(
+                          '${lvl.laps} vueltas · ${lvl.difficultyLabel}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: active ? lvl.accentColor : Colors.white54,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
           widget.carViewer ??
               F1CarViewer(
                 teamColor: selectedDriver.primaryColor,
+                accentColor: selectedDriver.accentColor,
                 badgeText: '#${selectedDriver.number} ${selectedDriver.team}',
               ),
           const SizedBox(height: 16),
 
-          // Botón principal: carrera jugable con 11 bots, escenario y audio 3-2-1-GO.
+          // Botón principal: carrera 3D vertical con niveles y múltiples vueltas.
           SizedBox(
             height: 54,
             child: FilledButton.icon(
               onPressed: _isSimulating ? null : _openRaceScreen,
               icon: const Icon(Icons.play_arrow_rounded, size: 28),
-              label: const Text(
-                'CORRER 3D · ASPHALT',
-                style: TextStyle(
-                  fontSize: 16,
+              label: Text(
+                'INICIAR CARRERA 3D (${levelByNumber(_selectedLevel).laps} VUELTAS)',
+                style: const TextStyle(
+                  fontSize: 14,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 1,
+                  letterSpacing: 0.8,
                 ),
               ),
             ),

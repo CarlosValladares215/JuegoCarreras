@@ -1,22 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:model_viewer_plus/model_viewer_plus.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
-/// Visor 3D interactivo completamente offline para `assets/models/car.glb`.
-/// Si el archivo falta o no puede cargarse, muestra un respaldo estático para
-/// que el usuario pueda seguir registrando vueltas sin interrupciones.
+import '../game/local_asset_server.dart';
+
+/// Visor 3D offline basado en Three.js (`showroom.html`) que muestra `car.glb`
+/// sobre una plataforma limpia de estudio, pintado con el color real de tu equipo.
 class F1CarViewer extends StatefulWidget {
   const F1CarViewer({
     super.key,
     this.assetPath = 'assets/models/car.glb',
     this.label = '3D · Arrastra para rotar · Offline',
     this.teamColor = const Color(0xFFE10600),
+    this.accentColor = const Color(0xFFFFFFFF),
     this.badgeText,
   });
 
   final String assetPath;
   final String label;
   final Color teamColor;
+  final Color accentColor;
   final String? badgeText;
 
   @override
@@ -24,29 +27,66 @@ class F1CarViewer extends StatefulWidget {
 }
 
 class _F1CarViewerState extends State<F1CarViewer> {
-  late Future<bool> _assetExists;
+  final LocalAssetServer _server = LocalAssetServer();
+  WebViewController? _webController;
+  bool _assetAvailable = true;
+  bool _booted = false;
+
+  String _toHex(Color c) {
+    final rgb = c.toARGB32() & 0x00FFFFFF;
+    return rgb.toRadixString(16).padLeft(6, '0');
+  }
 
   @override
   void initState() {
     super.initState();
-    _assetExists = _checkAsset(widget.assetPath);
+    _initViewer();
+  }
+
+  Future<void> _initViewer() async {
+    try {
+      await rootBundle.load(widget.assetPath);
+    } catch (_) {
+      if (mounted) setState(() => _assetAvailable = false);
+      return;
+    }
+
+    try {
+      final url = await _server.startShowroom(
+        colorHex: _toHex(widget.teamColor),
+        accentHex: _toHex(widget.accentColor),
+      );
+      final web = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(const Color(0xFF141923))
+        ..loadRequest(url);
+      if (mounted) {
+        setState(() {
+          _webController = web;
+          _booted = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _assetAvailable = false);
+    }
   }
 
   @override
   void didUpdateWidget(covariant F1CarViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.assetPath != widget.assetPath) {
-      _assetExists = _checkAsset(widget.assetPath);
+    if (_booted &&
+        (oldWidget.teamColor != widget.teamColor ||
+            oldWidget.accentColor != widget.accentColor)) {
+      final p = _toHex(widget.teamColor);
+      final a = _toHex(widget.accentColor);
+      _webController?.runJavaScript('window.setLivery?.("$p", "$a");');
     }
   }
 
-  Future<bool> _checkAsset(String path) async {
-    try {
-      await rootBundle.load(path);
-      return true;
-    } catch (_) {
-      return false;
-    }
+  @override
+  void dispose() {
+    _server.close();
+    super.dispose();
   }
 
   @override
@@ -56,121 +96,74 @@ class _F1CarViewerState extends State<F1CarViewer> {
       child: Container(
         height: 235,
         decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(0, 0.25),
-            radius: 0.95,
-            colors: [
-              widget.teamColor.withValues(alpha: 0.22),
-              const Color(0xFF1A202E),
-              const Color(0xFF0E121A),
-            ],
-          ),
+          color: const Color(0xFF141923),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: widget.teamColor.withValues(alpha: 0.4),
+            color: widget.teamColor.withValues(alpha: 0.45),
             width: 1.2,
           ),
         ),
-        child: FutureBuilder<bool>(
-          future: _assetExists,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.data != true) {
-              return _StaticFallbackCar(color: widget.teamColor);
-            }
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // Sutil reflejo de pista debajo del auto.
-                Positioned(
-                  left: 28,
-                  right: 28,
-                  bottom: 24,
-                  height: 18,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(99),
-                      boxShadow: [
-                        BoxShadow(
-                          color: widget.teamColor.withValues(alpha: 0.35),
-                          blurRadius: 28,
-                          spreadRadius: 4,
+        child: !_assetAvailable
+            ? _StaticFallbackCar(color: widget.teamColor)
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_webController != null)
+                    WebViewWidget(controller: _webController!)
+                  else
+                    const Center(child: CircularProgressIndicator()),
+                  if (widget.badgeText != null)
+                    Positioned(
+                      right: 12,
+                      top: 10,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: widget.teamColor.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            widget.badgeText!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-                ModelViewer(
-                  src: widget.assetPath,
-                  alt: 'Auto de Fórmula 1 3D',
-                  ar: false,
-                  autoRotate: true,
-                  autoRotateDelay: 800,
-                  cameraControls: true,
-                  disableZoom: false,
-                  backgroundColor: Colors.transparent,
-                  shadowIntensity: 1.2,
-                  exposure: 1.15,
-                  cameraOrbit: '42deg 68deg 6.3m',
-                  minCameraOrbit: 'auto auto 4.0m',
-                  maxCameraOrbit: 'auto 88deg 12m',
-                ),
-                if (widget.badgeText != null)
                   Positioned(
-                    right: 12,
-                    top: 10,
+                    left: 12,
+                    bottom: 10,
                     child: IgnorePointer(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
+                      child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: widget.teamColor.withValues(alpha: 0.9),
+                          color: Colors.black.withValues(alpha: 0.65),
                           borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: Colors.white12),
                         ),
-                        child: Text(
-                          widget.badgeText!,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          child: Text(
+                            widget.label,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                Positioned(
-                  left: 12,
-                  bottom: 10,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white12),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        child: Text(
-                          widget.label,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+                ],
+              ),
       ),
     );
   }
