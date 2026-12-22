@@ -118,7 +118,7 @@
     }
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -566,6 +566,9 @@
     const particles = [];
     const explosions = [];
     let phase = 'loading';
+    const GRACE_PERIOD_SEC = 8.0; // Escudo inicial antes de que los bots ataquen y dañen.
+    let graceAnnounced = false;
+    let playerHitCd = 0; // Inmunidad breve tras recibir un impacto (evita daño en cadena).
     let countdownTimer = 0;
     let lastLight = 0;
     let raceElapsedSec = 0;
@@ -651,6 +654,11 @@
 
     function applyDamage(racer, amount, heavyHit = false) {
       if (racer.wrecked || amount <= 0) return false;
+      // Escudo de arranque + enfriamiento entre golpes para el jugador.
+      if (racer.isPlayer) {
+        if (raceElapsedSec < GRACE_PERIOD_SEC || playerHitCd > 0) return false;
+        playerHitCd = 0.9;
+      }
       const armorFactor = 1.0 - ((racer.driver.arm - 65) / 160);
       const realDmg = Math.max(1, amount * Math.max(0.55, Math.min(1.15, armorFactor)));
       racer.hp = Math.max(0, racer.hp - realDmg);
@@ -722,6 +730,7 @@
 
     function resetRace() {
       countdownTimer = 0; lastLight = 0; raceElapsedSec = 0;
+      graceAnnounced = false; playerHitCd = 0;
       boostCharge = 1.0; wasBoosting = false; shake = 0;
       oilSlipTimer = 0; takedowns = 0; padBoostTimer = 0;
       startLightMeshes.forEach((m) => { m.emissive.setHex(0x000000); m.emissiveIntensity = 0; });
@@ -1062,6 +1071,7 @@
       crashEventCd = Math.max(0, crashEventCd - dt);
       padBoostTimer = Math.max(0, padBoostTimer - dt);
       oilSlipTimer = Math.max(0, oilSlipTimer - dt);
+      playerHitCd = Math.max(0, playerHitCd - dt);
       shake = Math.max(0, shake - dt * 2.4);
 
       if (waterMesh) {
@@ -1086,6 +1096,10 @@
         }
       } else if (phase === 'racing') {
         raceElapsedSec += dt;
+        if (!graceAnnounced && raceElapsedSec >= GRACE_PERIOD_SEC) {
+          graceAnnounced = true;
+          postEvent('evt:danger');
+        }
       }
 
       rumbleCd = Math.max(0, rumbleCd - dt);
@@ -1179,15 +1193,16 @@
               let target = trackPts[lookIdx].clone().addScaledVector(trackNorms[lookIdx], r.laneOffset);
               let speedMod = 1.0;
 
-              // 4 algoritmos de IA clásicos: perseguidor, emboscador, evasivo y errático.
+              // 4 algoritmos de IA clásicos: se activan tras el escudo inicial.
               const pl = racers.find((x) => x.isPlayer);
+              const aggroUnlocked = raceElapsedSec >= GRACE_PERIOD_SEC;
               if (pl && !pl.wrecked && phase === 'racing') {
                 const distToPl = Math.hypot(pl.pos.x - r.pos.x, pl.pos.z - r.pos.z);
-                if (r.driver.ai === 'chaser' && distToPl < 42) {
+                if (aggroUnlocked && r.driver.ai === 'chaser' && distToPl < 42) {
                   // Persigue directamente la posición actual del jugador para arrollarlo.
                   target = pl.pos.clone();
                   speedMod = 1.12;
-                } else if (r.driver.ai === 'ambusher' && distToPl < 58) {
+                } else if (aggroUnlocked && r.driver.ai === 'ambusher' && distToPl < 58) {
                   // Predice la trayectoria futura del jugador y le corta el paso.
                   const lead = new THREE.Vector3(
                     pl.pos.x + Math.sin(pl.angle) * pl.speed * 0.85,
@@ -1309,7 +1324,10 @@
           const kmh = Math.round(player.speed * 5.9);
           const lapMs = Math.round((raceElapsedSec - player.lapStartSec) * 2150);
           const hpPct = Math.round((player.hp / player.maxHp) * 100);
-          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}:${player.lap}:${TOTAL_LAPS}:${hpPct}`);
+          const shieldSec = phase === 'racing'
+              ? Math.max(0, Math.ceil(GRACE_PERIOD_SEC - raceElapsedSec))
+              : 0;
+          postEvent(`hud:${kmh}:${pos}:${lapMs}:${Math.round(boostCharge * 100)}:${player.offTrack ? 1 : 0}:${takedowns}:${player.lap}:${TOTAL_LAPS}:${hpPct}:${shieldSec}`);
         }
         drawMinimap();
       }

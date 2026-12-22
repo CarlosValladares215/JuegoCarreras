@@ -46,6 +46,7 @@ class _RaceScreenState extends State<RaceScreen> {
   int _currentLap = 1;
   late int _totalLaps = widget.level.laps;
   int _hpPct = 100;
+  int _shieldSec = 0;
   bool _offTrack = false;
   bool _autoGas = true;
   bool _ready = false;
@@ -188,6 +189,11 @@ class _RaceScreenState extends State<RaceScreen> {
           HapticFeedback.lightImpact();
           _flashEvent('+30 SALUD', const Color(0xFF00E676));
           break;
+        case 'danger':
+          _audio.playCountdown();
+          HapticFeedback.mediumImpact();
+          _flashEvent('¡RIVALES AGRESIVOS!', Colors.redAccent);
+          break;
         case 'barrier':
           _audio.playCrash();
           HapticFeedback.heavyImpact();
@@ -214,7 +220,7 @@ class _RaceScreenState extends State<RaceScreen> {
     }
     if (msg.startsWith('hud:')) {
       final parts = msg.split(':');
-      if (parts.length >= 10) {
+      if (parts.length >= 11) {
         setState(() {
           _kmh = int.tryParse(parts[1]) ?? _kmh;
           _pos = int.tryParse(parts[2]) ?? _pos;
@@ -225,6 +231,7 @@ class _RaceScreenState extends State<RaceScreen> {
           _currentLap = int.tryParse(parts[7]) ?? _currentLap;
           _totalLaps = int.tryParse(parts[8]) ?? _totalLaps;
           _hpPct = int.tryParse(parts[9]) ?? _hpPct;
+          _shieldSec = int.tryParse(parts[10]) ?? _shieldSec;
         });
       }
       return;
@@ -457,15 +464,19 @@ class _RaceScreenState extends State<RaceScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'SALUD $_hpPct%',
+                      _shieldSec > 0
+                          ? 'ESCUDO ${_shieldSec}s · HP $_hpPct%'
+                          : 'SALUD $_hpPct%',
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.w900,
-                        color: _hpPct > 55
-                            ? const Color(0xFF00E676)
-                            : (_hpPct > 25
-                                ? Colors.amberAccent
-                                : Colors.redAccent),
+                        color: _shieldSec > 0
+                            ? const Color(0xFF00E5FF)
+                            : (_hpPct > 55
+                                ? const Color(0xFF00E676)
+                                : (_hpPct > 25
+                                    ? Colors.amberAccent
+                                    : Colors.redAccent)),
                       ),
                     ),
                     const SizedBox(height: 2),

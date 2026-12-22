@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -109,7 +111,15 @@ class _F1CarViewerState extends State<F1CarViewer> {
                 fit: StackFit.expand,
                 children: [
                   if (_webController != null)
-                    WebViewWidget(controller: _webController!)
+                    WebViewWidget(
+                      controller: _webController!,
+                      // Evita que el ListView padre capture el arrastre al rotar el auto 3D.
+                      gestureRecognizers: {
+                        Factory<OneSequenceGestureRecognizer>(
+                          () => EagerGestureRecognizer(),
+                        ),
+                      },
+                    )
                   else
                     const Center(child: CircularProgressIndicator()),
                   if (widget.badgeText != null)
